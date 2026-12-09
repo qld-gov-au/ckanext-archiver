@@ -14,7 +14,7 @@ setup(
     # Versions should comply with PEP440.  For a discussion on single-sourcing
     # the version across setup.py and the project code, see
     # http://packaging.python.org/en/latest/tutorial.html#version
-    version='2.0.0',
+    version='2.1.0',
 
     description='''Archives resources in CKAN (CKAN Extension)''',
     long_description=long_description,
@@ -42,8 +42,12 @@ setup(
 
         # Specify the Python versions you support here. In particular, ensure
         # that you indicate whether you support Python 2, Python 3 or both.
-        'Programming Language :: Python :: 2.6',
-        'Programming Language :: Python :: 2.7',
+        'Programming Language :: Python :: 3.6',
+        'Programming Language :: Python :: 3.7',
+        'Programming Language :: Python :: 3.8',
+        'Programming Language :: Python :: 3.9',
+        'Programming Language :: Python :: 3.10',
+        'Programming Language :: Python :: 3.11',
 
         'Environment :: Console',
         'Intended Audience :: Developers',
@@ -60,15 +64,14 @@ setup(
     packages=find_packages(exclude=['contrib', 'docs', 'tests*']),
 
     install_requires=[
-      # CKAN extensions should not list dependencies here, but in a separate
-      # ``requirements.txt`` file.
-      #
-      # http://docs.ckan.org/en/latest/extensions/best-practices.html#add-third-party-libraries-to-requirements-txt
+        # CKAN extensions should not list dependencies here, but in a separate
+        # ``requirements.txt`` file.
+        #
+        # http://docs.ckan.org/en/latest/extensions/best-practices.html#add-third-party-libraries-to-requirements-txt
     ],
 
     # If there are data files included in your packages that need to be
-    # installed, specify them here.  If using Python 2.6 or less, then these
-    # have to be included in MANIFEST.in as well.
+    # installed, specify them here.
     include_package_data=True,
     package_data={
     },
@@ -83,16 +86,9 @@ setup(
     # "scripts" keyword. Entry points provide cross-platform support and allow
     # pip to create the appropriate form of executable for the target platform.
     entry_points='''
-        [paste.paster_command]
-        archiver = ckanext.archiver.commands:Archiver
-        celeryd2 = ckanext.archiver.command_celery:CeleryCmd
-
         [ckan.plugins]
         archiver = ckanext.archiver.plugin:ArchiverPlugin
         testipipe = ckanext.archiver.plugin:TestIPipePlugin
-
-        [ckan.celery_task]
-        tasks = ckanext.archiver.celery_import:task_imports
 
         [babel.extractors]
         ckan = ckan.lib.extract:extract_ckan

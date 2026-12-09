@@ -3,7 +3,6 @@ Tool to migrate archival data from the TaskStatus and Resource tables to
 the Archival table.
 
 '''
-from __future__ import print_function
 
 from optparse import OptionParser
 import logging
@@ -95,7 +94,7 @@ def migrate(options):
         archival = Archival.get_for_resource(res.id)
         if archival:
             changed = None
-            for field, value in list(fields.items()):
+            for field, value in fields.items():
                 if getattr(archival, field) != value:
                     if options.write:
                         setattr(archival, field, value)
@@ -107,7 +106,7 @@ def migrate(options):
         else:
             archival = Archival.create(res.id)
             if options.write:
-                for field, value in list(fields.items()):
+                for field, value in fields.items():
                     setattr(archival, field, value)
                 model.Session.add(archival)
             add_stat('Added to archival table', res, stats)
@@ -156,7 +155,6 @@ if __name__ == '__main__':
     config_ini = args[0]
     print('Loading CKAN config...')
     common.load_config(config_ini)
-    common.register_translator()
     print('Done')
     # Setup logging to print debug out for theme stuff only
     rootLogger = logging.getLogger()

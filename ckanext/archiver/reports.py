@@ -1,8 +1,7 @@
+# encoding: utf-8
+
 import copy
-try:
-    from collections import OrderedDict  # from python 2.7
-except ImportError:
-    from sqlalchemy.util import OrderedDict
+from collections import OrderedDict
 
 from ckan.common import _
 import ckan.model as model
@@ -95,7 +94,7 @@ def broken_links_index(include_sub_organizations=False):
             ('broken_package_percent', lib.percent(org_counts['broken_packages'], org_counts['packages'])),
             ('broken_resource_count', org_counts['broken_resources']),
             ('broken_resource_percent', lib.percent(org_counts['broken_resources'], org_counts['resources'])),
-            )))
+        )))
         # Totals - always use the counts, rather than counts_with_sub_orgs, to
         # avoid counting a package in both its org and parent org
         org_counts_ = counts[org_name]
@@ -173,8 +172,15 @@ def broken_links_for_organization(organization, include_sub_organizations=False)
         elif er.startswith("DATA4NR"):
             via = "Data4nr"
 
-        archived_resource = resource
-
+        archived_url = resource.url
+        pkg_activity_list = p.toolkit.get_action("package_activity_list")(
+            context={}, data_dict={"id": archival.package_id, "limit": 1}
+        )
+        if pkg_activity_list and "resources" in pkg_activity_list[0]["data"]["package"]:
+            for activity_resource in pkg_activity_list[0]["data"]["package"]["resources"]:
+                if activity_resource["id"] == archival.resource_id:
+                    archived_url = activity_resource["url"]
+                    break
         row_data = OrderedDict((
             ('dataset_title', pkg.title),
             ('dataset_name', pkg.name),
@@ -183,8 +189,8 @@ def broken_links_for_organization(organization, include_sub_organizations=False)
             ('organization_name', org.name),
             ('resource_position', resource.position),
             ('resource_id', resource.id),
-            ('resource_url', archived_resource.url),
-            ('url_up_to_date', resource.url == archived_resource.url),
+            ('resource_url', archived_url),
+            ('url_up_to_date', resource.url == archived_url),
             ('via', via),
             ('first_failure', archival.first_failure.isoformat() if archival.first_failure else None),
             ('last_updated', archival.updated.isoformat() if archival.updated else None),
@@ -193,7 +199,7 @@ def broken_links_for_organization(organization, include_sub_organizations=False)
             ('reason', archival.reason),
             ('status', archival.status),
             ('failure_count', archival.failure_count),
-            ))
+        ))
 
         results.append(row_data)
 
@@ -240,7 +246,7 @@ broken_links_report_info = {
     'option_combinations': broken_links_option_combinations,
     'generate': broken_links,
     'template': 'report/broken_links.html',
-    }
+}
 
 
 def add_progress_bar(iterable, caption=None):

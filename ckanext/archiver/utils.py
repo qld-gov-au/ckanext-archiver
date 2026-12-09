@@ -1,30 +1,96 @@
-import logging
-import sys
-from time import sleep
+# encoding: utf-8
 
+import csv
+import logging
 import os
 import re
 import shutil
-from sqlalchemy import func
+from sqlalchemy import func, text
+from collections import OrderedDict
+import sys
+from time import sleep
+from urllib.parse import urlparse
 
-from ckan.plugins.toolkit import config
+from ckan import model
+from ckan.common import _, c
+from ckan.lib import uploader
+from ckan.plugins.toolkit import abort, check_access, \
+    config, get_action, NotAuthorized, ObjectNotFound
 
-try:
-    from collections import OrderedDict  # from python 2.7
-except ImportError:
-    from sqlalchemy.util import OrderedDict
-
+from . import default_settings as settings, lib, tasks
+from .model import Archival, init_tables
 
 log = logging.getLogger(__name__)
 
+###############################################################################
+#                                  Controller                                 #
+###############################################################################
 
-def update(identifiers, queue):
-    from ckanext.archiver import lib
+
+def archive_download(id, resource_id, filename=None):
+    """
+    Provides a direct download by either redirecting the user to the url
+    stored or downloading an uploaded file directly.
+    """
+    context = {'model': model, 'session': model.Session,
+               'user': c.user, 'auth_user_obj': c.userobj}
+
+    try:
+        resource = get_action('resource_show')(context, {'id': resource_id})
+        # Quick auth check to ensure you can access this resource
+        check_access('package_show', context, {'id': id})
+    except (ObjectNotFound, NotAuthorized):
+        return abort(404, _('Resource not found'))
+
+    # Archived files are only links not uploads
+    if resource.get('url_type') != 'upload':
+
+        # Return the key used for this resource in storage.
+        #
+        # Keys are in the form:
+        # <uploaderpath>/<upload_to>/<2 char from resource id >/<resource id>/<filename>
+        #
+        # e.g.:
+        # my_storage_path/archive/16/165900ba-3c60-43c5-9e9c-9f8acd0aa93f/data.csv
+        relative_archive_path = os.path.join(resource['id'][:2], resource['id'])
+
+        # try to get a file name from the url
+        parsed_url = urlparse(resource.get('url'))
+        try:
+            file_name = parsed_url.path.split('/')[-1] or 'resource'
+            file_name = file_name.strip()  # trailing spaces cause problems
+            file_name = file_name.encode('ascii', 'ignore')  # e.g. u'\xa3' signs
+        except Exception:
+            file_name = "resource"
+
+        try:
+            upload = uploader.get_uploader(os.path.join('archive', relative_archive_path))
+            return upload.download(file_name)
+        except OSError:
+            # includes FileNotFoundError
+            return abort(404, _('Resource data not found'))
+    return abort(404, _('No download is available'))
+
+
+###############################################################################
+#                                     CLI                                     #
+###############################################################################
+
+
+def initdb():
+    init_tables(model.meta.engine)
+
+
+def update(identifiers, queue=None):
+    '''Archive all resources or just those belonging to a specific
+    package or group, if specified
+    '''
     for pkg_or_res, is_pkg, num_resources_for_pkg, pkg_for_res in \
             _get_packages_and_resources_in_args(identifiers, queue):
         if is_pkg:
             package = pkg_or_res
-            log.info('Queuing dataset %s (%s resources) Q:%s', package.name, num_resources_for_pkg, queue)
+            log.info('Queuing dataset %s (%s resources) Q:%s',
+                     package.name, num_resources_for_pkg, queue)
             lib.create_archiver_package_task(package, queue)
             sleep(0.1)  # to try to avoid Redis getting overloaded
         else:
@@ -35,8 +101,25 @@ def update(identifiers, queue):
             sleep(0.05)  # to try to avoid Redis getting overloaded
 
 
+def update_test(identifiers, queue=None):
+    log = logging.getLogger('ckanext.archiver')
+    for pkg_or_res, is_pkg, num_resources_for_pkg, pkg_for_res in \
+            _get_packages_and_resources_in_args(identifiers, queue):
+        if is_pkg:
+            package = pkg_or_res
+            log.info('Archiving dataset %s (%s resources)',
+                     package.name, num_resources_for_pkg)
+            tasks._update_package(package.id, queue, log)
+        else:
+            resource = pkg_or_res
+            package = pkg_for_res
+            log.info('Archiving resource %s/%s',
+                     package.name, resource.id)
+            tasks._update_resource(resource.id, queue, log)
+
+
 def _get_packages_and_resources_in_args(identifiers, queue):
-    '''Given identifies that specify one or more datasets or
+    '''Given identifiers that specify one or more datasets or
     resources, it generates a list of those packages & resources with some
     basic properties.
 
@@ -51,7 +134,6 @@ def _get_packages_and_resources_in_args(identifiers, queue):
            num_resources_for_pkg - None
            pkg_for_res - package object relating to the given resource
     '''
-    from ckan import model
     packages = []
     resources = []
     if identifiers:
@@ -94,6 +176,7 @@ def _get_packages_and_resources_in_args(identifiers, queue):
         if not queue:
             queue = 'bulk'
 
+    if packages:
         log.info('Datasets to archive: %d', len(packages))
     if resources:
         log.info('Resources to archive: %d', len(resources))
@@ -104,8 +187,8 @@ def _get_packages_and_resources_in_args(identifiers, queue):
     log.info('Queue: %s', queue)
     for package in packages:
         pkg_resources = \
-                [resource for resource in package.resources_all
-                 if resource.state == 'active']
+            [resource for resource in package.resources_all
+             if resource.state == 'active']
         yield package, True, len(pkg_resources), None
 
     for resource in resources:
@@ -113,33 +196,7 @@ def _get_packages_and_resources_in_args(identifiers, queue):
         yield resource, False, None, package
 
 
-def update_test(identifiers, queue):
-    from ckanext.archiver import tasks
-    # Prevent it loading config again
-    tasks.load_config = lambda x: None
-    for pkg_or_res, is_pkg, num_resources_for_pkg, pkg_for_res in \
-            _get_packages_and_resources_in_args(identifiers):
-        if is_pkg:
-            package = pkg_or_res
-            log.info('Archiving dataset %s (%s resources)', package.name, num_resources_for_pkg)
-            tasks._update_package(package.id, queue, log)
-        else:
-            resource = pkg_or_res
-            package = pkg_for_res
-            log.info('Queuing resource %s/%s', package.name, resource.id)
-            tasks._update_resource(resource.id, queue, log)
-
-
-def init():
-    import ckan.model as model
-    from ckanext.archiver.model import init_tables
-    init_tables(model.meta.engine)
-
-
 def view(package_ref=None):
-    from ckan import model
-    from ckanext.archiver.model import Archival
-
     r_q = model.Session.query(model.Resource).filter_by(state='active')
     print('Resources: %i total' % r_q.count())
     a_q = model.Session.query(Archival)
@@ -159,9 +216,6 @@ def view(package_ref=None):
 
 
 def clean_status():
-    from ckan import model
-    from ckanext.archiver.model import Archival
-
     print('Before:')
     view()
 
@@ -174,9 +228,6 @@ def clean_status():
 
 
 def clean_cached_resources():
-    from ckan import model
-    from ckanext.archiver.model import Archival
-
     print('Before:')
     view()
 
@@ -203,11 +254,8 @@ def clean_cached_resources():
 
 def report(output_file, delete=False):
     """
-        Generates a report containing orphans (either files or resources)
-        """
-    import csv
-    from ckan import model
-
+    Generates a report containing orphans (either files or resources)
+    """
     archive_root = config.get('ckanext-archiver.archive_dir')
     if not archive_root:
         log.error("Could not find archiver root")
@@ -237,7 +285,8 @@ def report(output_file, delete=False):
                     not_cached_active += 1
                 else:
                     not_cached_deleted += 1
-                writer.writerow([resource.id, str(resource.extras), "Resource not cached: {0}".format(resource.state)])
+                writer.writerow([resource.id, str(resource.extras),
+                                 "Resource not cached: {0}".format(resource.state)])
                 continue
 
             # Check that the cached file is there and readable
@@ -259,7 +308,8 @@ def report(output_file, delete=False):
 
         # Iterate over the archive root and check each file by matching the
         # resource_id part of the path to the resources dict
-        for root, _, files in os.walk(archive_root):
+        # Cannot tree walk Uploader files since it could be in external blob store.
+        for root, dirs, files in os.walk(archive_root):
             for filename in files:
                 archived_path = os.path.join(root, filename)
                 m = uuid_re.match(archived_path)
@@ -297,28 +347,27 @@ def report(output_file, delete=False):
 
 
 def migrate():
-    """ Adds any missing columns to the database table for Archival by
-        checking the schema and adding those that are missing.
+    """
+    Adds any missing columns to the database table for Archival by
+    checking the schema and adding those that are missing.
 
-        If you wish to add a column, add the column name and sql
-        statement to MIGRATIONS_ADD which will check that the column is
-        not present before running the query.
+    If you wish to add a column, add the column name and sql
+    statement to MIGRATIONS_ADD which will check that the column is
+    not present before running the query.
 
-        If you wish to modify or delete a column, add the column name and
-        query to the MIGRATIONS_MODIFY which only runs if the column
-        does exist.
-        """
-    from ckan import model
+    If you wish to modify or delete a column, add the column name and
+    query to the MIGRATIONS_MODIFY which only runs if the column
+    does exist.
+    """
 
     MIGRATIONS_ADD = OrderedDict({
         "etag": "ALTER TABLE archival ADD COLUMN etag character varying",
         "last_modified": "ALTER TABLE archival ADD COLUMN last_modified character varying"
     })
 
-    MIGRATIONS_MODIFY = OrderedDict({
-    })
+    MIGRATIONS_MODIFY = OrderedDict({})
 
-    q = "select column_name from INFORMATION_SCHEMA.COLUMNS where table_name = 'archival';"
+    q = text("select column_name from INFORMATION_SCHEMA.COLUMNS where table_name = 'archival';")
     current_cols = list([m[0] for m in model.Session.execute(q)])
     for k, v in MIGRATIONS_ADD.items():
         if k not in current_cols:
@@ -337,9 +386,6 @@ def migrate():
 
 
 def migrate_archiver_dirs():
-    from ckan import model
-    from ckan.logic import get_action
-
     site_user = get_action('get_site_user')(
         {'model': model, 'ignore_auth': True, 'defer_commit': True}, {}
     )
@@ -408,16 +454,14 @@ def migrate_archiver_dirs():
 
 
 def size_report():
-    from ckan import model
-    from ckanext.archiver.model import Archival
     kb = 1024
-    mb = 1024*1024
+    mb = 1024 * 1024
     gb = pow(1024, 3)
     size_bins = [
-        (kb, '<1 KB'), (10*kb, '1-10 KB'), (100*kb, '10-100 KB'),
-        (mb, '100 KB - 1 MB'), (10*mb, '1-10 MB'), (100*mb, '10-100 MB'),
-        (gb, '100 MB - 1 GB'), (10*gb, '1-10 GB'), (100*gb, '10-100 GB'),
-        (gb*gb, '>100 GB'),
+        (kb, '<1 KB'), (10 * kb, '1-10 KB'), (100 * kb, '10-100 KB'),
+        (mb, '100 KB - 1 MB'), (10 * mb, '1-10 MB'), (100 * mb, '10-100 MB'),
+        (gb, '100 MB - 1 GB'), (10 * gb, '1-10 GB'), (100 * gb, '10-100 GB'),
+        (gb * gb, '>100 GB'),
     ]
     previous_bin = (0, '')
     counts = []
@@ -456,9 +500,6 @@ def size_report():
 
 
 def delete_files_larger_than_max_content_length():
-    from ckan import model
-    from ckanext.archiver.model import Archival
-    from ckanext.archiver import default_settings as settings
     max_size = settings.MAX_CONTENT_LENGTH
     archivals = model.Session.query(Archival) \
         .filter(Archival.size > max_size) \
@@ -487,11 +528,22 @@ def delete_files_larger_than_max_content_length():
             model.Session.flush()
             continue
         filepath = archival.cache_filepath
-        if not os.path.exists(filepath):
-            print('Skipping - file not on disk')
-            continue
         try:
-            os.unlink(filepath)
+            if not os.path.exists(filepath):
+                # Uploader system used ensure we only delete url uploads as local is usually not cached
+                context_ = {'model': model, 'ignore_auth': True, 'session': model.Session}
+                resource = get_action('resource_show')(context_, {'id': archival.package_id})
+                if resource.get('url_type') == 'upload':
+                    upload = uploader.get_resource_uploader(resource)
+                    resource_filepath = upload.get_path(resource['id'])
+                    if resource_filepath == filepath:
+                        # not deleting resource
+                        continue
+                folder_path, filename = os.path.split(filepath)
+                upload = uploader.get_uploader(folder_path)
+                upload.delete(filename)
+            else:
+                os.unlink(filepath)
         except OSError:
             print('ERROR deleting %s' % filepath.decode('utf8'))
         else:

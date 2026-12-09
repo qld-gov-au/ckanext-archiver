@@ -1,6 +1,13 @@
+---
 name: Tests
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+    branches:
+      - master
+
 jobs:
+  # Quick check so we don't waste minutes if there's a Flake8 error
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -11,10 +18,14 @@ jobs:
     needs: lint
     strategy:
       matrix:
-        ckan-version: ["2.12", "2.11", "2.10"]
+        ckan-version: ['2.12', '2.11', '2.10']
+        experimental: [false]
+        include:
+          - ckan-version: 'master'
+            experimental: true  # master is unstable, good to know if we are compatible or not
       fail-fast: false
 
-    name: CKAN ${{ matrix.ckan-version }}
+    name: ${{ matrix.experimental && '**Fail_Ignored** ' || '' }} CKAN ${{ matrix.ckan-version }}
     runs-on: ubuntu-latest
     container:
       image: ckan/ckan-dev:${{ matrix.ckan-version }}
@@ -40,6 +51,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        continue-on-error: ${{ matrix.experimental }}
+
       - name: Install requirements
         run: |
           pip install -r requirements.txt
@@ -47,15 +60,23 @@ jobs:
           pip install -e .
           # Replace default path to CKAN core config file with the one on the container
           sed -i -e 's/use = config:.*/use = config:\/srv\/app\/src\/ckan\/test-core.ini/' test.ini
+        continue-on-error: ${{ matrix.experimental }}
+
       - name: Setup extension (CKAN >= 2.11)
         if: ${{ matrix.ckan-version != '2.10' }}
         run: |
-          ckan -c test.ini db init
-          ckan -c test.ini db upgrade -p archiver
+          export CKAN_INI=test.ini
+          ckan -c $CKAN_INI db init
+          ckan -c $CKAN_INI db upgrade -p archiver
+        continue-on-error: ${{ matrix.experimental }}
+
       - name: Setup extension (CKAN 2.10)
         if: ${{ matrix.ckan-version == '2.10' }}
         run: |
-          ckan -c test.ini db init
-          ckan -c test.ini archiver init
+          export CKAN_INI=test.ini
+          ckan -c $CKAN_INI db init
+          ckan -c $CKAN_INI archiver init
+
       - name: Run tests
         run: pytest --ckan-ini=test.ini --cov=ckanext.archiver --disable-warnings ckanext/archiver/tests
+        continue-on-error: ${{ matrix.experimental }}

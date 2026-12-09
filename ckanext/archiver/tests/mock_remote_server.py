@@ -3,6 +3,7 @@ An HTTP server that listens on localhost and returns a variety of responses for
 mocking remote servers.
 """
 from contextlib import contextmanager
+from http.client import responses
 from threading import Thread
 from time import sleep
 from wsgiref.simple_server import make_server
@@ -10,6 +11,16 @@ from urllib.request import urlopen
 import socket
 import os
 from functools import reduce
+
+
+def _get_str_params(request):
+    """ Get parameters from the request. If 'str_params' is available,
+    use that, otherwise just use 'params'.
+    """
+    if hasattr(request, 'str_params'):
+        return request.str_params
+    else:
+        return request.params
 
 
 class MockHTTPServer(object):
@@ -39,7 +50,7 @@ class MockHTTPServer(object):
         This uses context manager to make sure the server is stopped::
 
             >>> with MockTestServer().serve() as addr:
-            ...     print urlopen('%s/?content=hello+world').read()
+            ...     print(urlopen('%s/?content=hello+world').read())
             ...
             'hello world'
         """
@@ -109,27 +120,27 @@ class MockEchoTestServer(MockHTTPServer):
 
     def __call__(self, environ, start_response):
 
-        from http.client import responses
         from webob import Request
         request = Request(environ)
-        status = int(request.str_params.get('status', '200'))
-        # if 'redirect' in redirect.str_params:
-        #     params = dict([(key, value) for param in request.str_params \
+        request_params = _get_str_params(request)
+        status = int(request_params.get('status', '200'))
+        # if 'redirect' in _get_str_params(redirect):
+        #     params = dict([(key, value) for param in request_params \
         #                    if key != 'redirect'])
-        #     redirect_status = int(request.str_params['redirect'])
-        #     status = int(request.str_params.get('status', '200'))
+        #     redirect_status = int(request_params['redirect'])
+        #     status = int(request_params.get('status', '200'))
         #     resp = make_response(render_template('error.html'), redirect_status)
         #     resp.headers['Location'] = url_for(request.path, params)
         #     return resp
-        if 'content_var' in request.str_params:
-            content = request.str_params.get('content_var')
+        if 'content_var' in request_params:
+            content = request_params.get('content_var')
             content = self.get_content(content)
-        elif 'content_long' in request.str_params:
+        elif 'content_long' in request_params:
             content = '*' * 1000001
         else:
-            content = request.str_params.get('content', '')
-        if 'method' in request.str_params \
-                and request.method.lower() != request.str_params['method'].lower():
+            content = request_params.get('content', '')
+        if 'method' in request_params \
+                and request.method.lower() != request_params['method'].lower():
             content = ''
             status = 405
 
@@ -138,13 +149,13 @@ class MockEchoTestServer(MockHTTPServer):
 
         headers = [
             item
-            for item in list(request.str_params.items())
+            for item in request_params.items()
             if item[0] not in ('content', 'status')
         ]
-        if 'length' in request.str_params:
-            cl = request.str_params.get('length')
+        if 'length' in request_params:
+            cl = request_params.get('length')
             headers += [('Content-Length', cl)]
-        elif content and 'no-content-length' not in request.str_params:
+        elif content and 'no-content-length' not in request_params:
             headers += [('Content-Length', bytes(len(content)))]
         start_response(
             '%d %s' % (status, responses[status]),
@@ -184,20 +195,20 @@ class MockWmsServer(MockHTTPServer):
         super(MockWmsServer, self).__init__()
 
     def __call__(self, environ, start_response):
-        from http.client import responses
         from webob import Request
         request = Request(environ)
-        status = int(request.str_params.get('status', '200'))
-        headers = {'Content-Type': 'text/plain'}
+        request_params = _get_str_params(request)
+        status = int(request_params.get('status', '200'))
+        headers = [('Content-Type', 'text/plain')]
         # e.g. params ?service=WMS&request=GetCapabilities&version=1.1.1
-        if request.str_params.get('service') != 'WMS':
+        if request_params.get('service') != 'WMS':
             status = 200
             content = ERROR_WRONG_SERVICE
-        elif request.str_params.get('request') != 'GetCapabilities':
+        elif request_params.get('request') != 'GetCapabilities':
             status = 405
             content = '"request" param wrong'
-        elif 'version' in request.str_params and \
-                request.str_params.get('version') != self.wms_version:
+        elif 'version' in request_params and \
+                request_params.get('version') != self.wms_version:
             status = 405
             content = '"version" not compatible - need to be %s' % self.wms_version
         elif self.wms_version == '1.1.1':
@@ -208,7 +219,7 @@ class MockWmsServer(MockHTTPServer):
             content = get_file_content('wms_getcap_1.3.xml')
         start_response(
             '%d %s' % (status, responses[status]),
-            list(headers.items())
+            headers
         )
         return [content]
 
@@ -220,16 +231,16 @@ class MockWfsServer(MockHTTPServer):
         super(MockWfsServer, self).__init__()
 
     def __call__(self, environ, start_response):
-        from http.client import responses
         from webob import Request
         request = Request(environ)
-        status = int(request.str_params.get('status', '200'))
-        headers = {'Content-Type': 'text/plain'}
+        request_params = _get_str_params(request)
+        status = int(request_params.get('status', '200'))
+        headers = [('Content-Type', 'text/plain')]
         # e.g. params ?service=WFS&request=GetCapabilities
-        if request.str_params.get('service') != 'WFS':
+        if request_params.get('service') != 'WFS':
             status = 200
             content = ERROR_WRONG_SERVICE
-        elif request.str_params.get('request') != 'GetCapabilities':
+        elif request_params.get('request') != 'GetCapabilities':
             status = 405
             content = '"request" param wrong'
         else:
@@ -237,7 +248,7 @@ class MockWfsServer(MockHTTPServer):
             content = get_file_content('wfs_getcap.xml')
         start_response(
             '%d %s' % (status, responses[status]),
-            list(headers.items())
+            headers
         )
         return [content]
 

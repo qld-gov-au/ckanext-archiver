@@ -1,33 +1,43 @@
-import os
+# encoding: utf-8
+
+import copy
+import datetime
 import hashlib
 import http.client
-import requests
 import json
-import tempfile
-import shutil
-import datetime
-import copy
 import mimetypes
-import re
+import os
+import requests
+import shutil
+import stat
+import tempfile
 from time import sleep
-from ckan.lib.search import rebuild
 from requests.packages import urllib3
 from urllib.parse import urlparse, urljoin, quote, urlunparse
 
+from ckan import model, logic, plugins as p
 from ckan.common import _
 from ckan.lib import uploader
-from ckan import plugins as p
-from ckanext.archiver import interfaces as archiver_interfaces
+from ckan.lib.search.index import PackageSearchIndex
+from ckan.lib.uploader import ResourceUpload as DefaultResourceUpload
+from ckan.plugins import toolkit
+from ckan.plugins.toolkit import config
+
+from . import interfaces as archiver_interfaces, \
+    default_settings as settings
+from .model import Status, Archival
+from .requests_ssl import SSLv3Adapter
 
 import logging
 
 log = logging.getLogger(__name__)
 
-toolkit = p.toolkit
-
 ALLOWED_SCHEMES = set(('http', 'https', 'ftp'))
 
 USER_AGENT = 'ckanext-archiver'
+
+# New version now encapsulates downloading via stream or redirect link.
+uploaderHasDownloadEnabled = hasattr(DefaultResourceUpload, "download")
 
 
 class ArchiverError(Exception):
@@ -84,7 +94,7 @@ class CkanError(ArchiverError):
     pass
 
 
-def update_resource(resource_id, queue='bulk'):
+def update_resource(resource_id=None, queue='bulk'):
     '''
     Archive a resource.
     '''
@@ -94,22 +104,22 @@ def update_resource(resource_id, queue='bulk'):
     # HACK because of race condition #1481
     sleep(2)
 
-    # Do all work in a sub-routine since it can then be tested without celery.
+    # Do all work in a sub-routine since it can then be tested without job queue.
     # Also put try/except around it is easier to monitor ckan's log rather than
-    # celery's task status.
+    # job status.
     try:
         result = _update_resource(resource_id, queue, log)
         return result
     except Exception as e:
         if os.environ.get('DEBUG'):
             raise
-        # Any problem at all is logged and reraised so that celery can log it too
+        # Any problem at all is logged and reraised so that the job queue can log it too
         log.error('Error occurred during archiving resource: %s\nResource: %r',
                   e, resource_id)
         raise
 
 
-def update_package(package_id, queue='bulk'):
+def update_package(package_id=None, queue='bulk'):
     '''
     Archive a package.
     '''
@@ -117,15 +127,15 @@ def update_package(package_id, queue='bulk'):
     log.info('Starting update_package task: package_id=%r queue=%s',
              package_id, queue)
 
-    # Do all work in a sub-routine since it can then be tested without celery.
+    # Do all work in a sub-routine since it can then be tested without job queue.
     # Also put try/except around it is easier to monitor ckan's log rather than
-    # celery's task status.
+    # job status.
     try:
         _update_package(package_id, queue, log)
     except Exception as e:
         if os.environ.get('DEBUG'):
             raise
-        # Any problem at all is logged and reraised so that celery can log it
+        # Any problem at all is logged and reraised so that the job queue can log it
         # too
         log.error('Error occurred during archiving package: %s\nPackage: %s',
                   e, package_id)
@@ -133,8 +143,6 @@ def update_package(package_id, queue='bulk'):
 
 
 def _update_package(package_id, queue, log):
-    from ckan import model
-
     get_action = toolkit.get_action
 
     num_archived = 0
@@ -166,7 +174,20 @@ def _update_search_index(package_id, log):
     '''
     Tells CKAN to update its search index for a given package.
     '''
-    rebuild(package_id)
+    context_ = {
+        'model': model, 'ignore_auth': True, 'session': model.Session,
+        'use_cache': False, 'validate': False
+    }
+    try:
+        toolkit.get_action('package_reindex')(context_, {'id': package_id})
+    except KeyError:
+        if hasattr(logic, 'index_update_package'):
+            logic.index_update_package(context_, package_id)
+        else:
+            package_index = PackageSearchIndex()
+            package = toolkit.get_action('package_show')(context_, {'id': package_id})
+            package_index.index_package(package, defer_commit=False)
+
     log.info('Search indexed %s', package_id)
 
 
@@ -178,13 +199,13 @@ def _update_resource(resource_id, queue, log):
 
     Params:
       resource - resource dict
-      queue - name of the celery queue
+      queue - name of the job queue
 
     Should only raise on a fundamental error:
       ArchiverError
       CkanError
 
-    Returns a JSON dict, ready to be returned from the celery task giving a
+    Returns a JSON dict, ready to be returned from the task giving a
     success status:
         {
             'resource': the updated resource dict,
@@ -193,14 +214,8 @@ def _update_resource(resource_id, queue, log):
     If not successful, returns None.
     """
 
-    from ckan import model
-    from ckan.plugins.toolkit import config
-    from ckanext.archiver import default_settings as settings
-    from ckanext.archiver.model import Status, Archival
-
     get_action = toolkit.get_action
 
-    assert is_id(resource_id), resource_id
     context_ = {'model': model, 'ignore_auth': True, 'session': model.Session}
     resource = get_action('resource_show')(context_, {'id': resource_id})
 
@@ -235,20 +250,35 @@ def _update_resource(resource_id, queue, log):
         hosted_externally = not url.startswith(config['ckan.site_url']) or urlparse(filepath).scheme != ''
         # if resource.get('resource_type') == 'file.upload' and not hosted_externally:
         if not hosted_externally:
-            log.info("Won't attemp to archive resource uploaded locally: %s" % resource['url'])
+            log.info("Won't attempt to archive resource uploaded locally: %s", resource['url'])
 
             try:
-                hash, length = _file_hashnlength(filepath)
+                if hasattr(upload, 'metadata'):
+                    file_metadata = upload.metadata(resource['id'])
+                    if isinstance(file_metadata, dict):
+                        hash = file_metadata.get('hash')
+                        length = file_metadata.get('size')
+                        content_type = file_metadata.get('content_type')
+                    else:
+                        # this shouldn't occur for uploaded files,
+                        # but we should handle it gracefully if it does
+                        log.error("Unable to retrieve file metadata: %s",
+                                  file_metadata)
+                        return
+                else:
+                    # if the uploader can't provide metadata,
+                    # we just have to assume it's a local file.
+                    hash, length = _file_hashnlength(filepath)
+                    content_type, content_encoding = mimetypes.guess_type(url)
             except IOError as e:
-                log.error('Error while accessing local resource %s: %s', filepath, e)
+                log.error('Error while accessing uploaded resource %s: %s', filepath, e)
 
                 download_status_id = Status.by_text('URL request failed')
                 _save(download_status_id, e, resource)
                 return
 
             mimetype = None
-            headers = None
-            content_type, content_encoding = mimetypes.guess_type(url)
+            headers = {}
             if content_type:
                 mimetype = _clean_content_type(content_type)
                 headers = {'Content-Type': content_type}
@@ -268,7 +298,7 @@ def _update_resource(resource_id, queue, log):
             _save(Status.by_text('Archived successfully'), '', resource,
                   download_result_mock['url_redirected_to'], download_result_mock, archive_result_mock)
 
-            # The return value is only used by tests. Serialized for Celery.
+            # The return value is only used by tests. Serialized for job queue.
             return json.dumps(dict(download_result_mock, **archive_result_mock))
             # endif: processing locally uploaded resource
 
@@ -279,7 +309,7 @@ def _update_resource(resource_id, queue, log):
         'site_url': config.get('ckan.site_url_internally') or config['ckan.site_url'],
         'cache_url_root': config.get('ckanext-archiver.cache_url_root'),
         'previous': Archival.get_for_resource(resource_id)
-        }
+    }
 
     err = None
     try:
@@ -293,11 +323,7 @@ def _update_resource(resource_id, queue, log):
         download_status_id = Status.by_text('URL invalid')
         try_as_api = False
         err = e
-    except DownloadException as e:
-        download_status_id = Status.by_text('Download error')
-        try_as_api = True
-        err = e
-    except DownloadError as e:
+    except (DownloadException, DownloadError) as e:
         download_status_id = Status.by_text('Download error')
         try_as_api = True
         err = e
@@ -346,7 +372,7 @@ def _update_resource(resource_id, queue, log):
     _save(Status.by_text('Archived successfully'), '', resource,
           download_result['url_redirected_to'], download_result, archive_result)
 
-    # The return value is only used by tests. Serialized for Celery.
+    # The return value is only used by tests. Serialized for job queue.
     return json.dumps(dict(download_result, **archive_result))
 
 
@@ -374,8 +400,6 @@ def download(context, resource, url_timeout=30,
     Returns a dict of results of a successful download:
       mimetype, size, hash, headers, saved_file, url_redirected_to
     '''
-    from ckanext.archiver import default_settings as settings
-    from ckan.plugins.toolkit import config
 
     if max_content_length == 'default':
         max_content_length = settings.MAX_CONTENT_LENGTH
@@ -383,8 +407,8 @@ def download(context, resource, url_timeout=30,
     url = resource['url']
     url = tidy_url(url)
 
-    if (resource.get('url_type') == 'upload' and
-            not url.startswith('http')):
+    if (resource.get('url_type') == 'upload'
+            and not url.startswith('http')):
         url = context['site_url'].rstrip('/') + url
 
     hosted_externally = not url.startswith(config['ckan.site_url'])
@@ -397,7 +421,7 @@ def download(context, resource, url_timeout=30,
 
         if not config.get('ckanext-archiver.archive_cloud', False):
             raise ChooseNotToDownload('Skipping resource hosted externally to download resource: %s'
-                                      % url,  url)
+                                      % url, url)
 
     headers = _set_user_agent_string({})
 
@@ -441,14 +465,12 @@ def download(context, resource, url_timeout=30,
                     content_length = int(content_length.split(',')[0])
                 except ValueError:
                     pass
-    if isinstance(content_length, int) and \
-       int(content_length) >= max_content_length:
+    if isinstance(content_length, int) and int(content_length) >= max_content_length:
         # record fact that resource is too large to archive
         log.warning('Resource too large to download: %s > max (%s). '
                     'Resource: %s %r', content_length,
                     max_content_length, resource['id'], url)
-        raise ChooseNotToDownload(_('Content-length %s exceeds maximum '
-                                    'allowed value %s') %
+        raise ChooseNotToDownload(_('Content-length %s exceeds maximum allowed value %s') %
                                   (content_length, max_content_length),
                                   url_redirected_to)
     # content_length in the headers is useful but can be unreliable, so when we
@@ -456,7 +478,7 @@ def download(context, resource, url_timeout=30,
 
     # continue the download - stream the response body
     def get_content():
-        return res.text
+        return res.content
     log.info('Downloading the body')
     content = requests_wrapper(log, get_content)
 
@@ -527,39 +549,78 @@ def archive_resource(context, resource, log, result=None, url_timeout=30):
 
     Returns: {cache_filepath, cache_url}
     """
-    from ckanext.archiver import default_settings as settings
+
+    # Return the key used for this resource in storage.
+    #
+    # Keys are in the form:
+    # <uploaderpath>/<upload_to>/<2 char from resource id >/<resource id>/<filename>
+    #
+    # e.g.:
+    # my_storage_path/archive/16/165900ba-3c60-43c5-9e9c-9f8acd0aa93f/data.csv
     relative_archive_path = os.path.join(resource['id'][:2], resource['id'])
-    archive_dir = os.path.join(settings.ARCHIVE_DIR, relative_archive_path)
-    if not os.path.exists(archive_dir):
-        os.makedirs(archive_dir)
+    if not uploaderHasDownloadEnabled:
+        archive_dir = os.path.join(settings.ARCHIVE_DIR, relative_archive_path)
+        if not os.path.exists(archive_dir):
+            os.makedirs(archive_dir, exist_ok=True)
     # try to get a file name from the url
     parsed_url = urlparse(resource.get('url'))
     try:
         file_name = parsed_url.path.split('/')[-1] or 'resource'
         file_name = file_name.strip()  # trailing spaces cause problems
+        file_name = file_name.encode('ascii', 'ignore')  # e.g. u'\xa3' signs
     except Exception:
         file_name = "resource"
 
-    # move the temp file to the resource's archival directory
-    saved_file = os.path.join(archive_dir, file_name)
-    shutil.move(result['saved_file'], saved_file)
-    log.info('Going to do chmod: %s', saved_file)
-    try:
-        os.chmod(saved_file, 0o644)  # allow other users to read it
-    except Exception as e:
-        log.error('chmod failed %s: %s', saved_file, e)
-        raise
-    log.info('Archived resource as: %s', saved_file)
+    if uploaderHasDownloadEnabled:
+        # Get an uploader, set the fields required to upload and upload up.
+        save_file_folder = os.path.join('archive', relative_archive_path)
 
-    # calculate the cache_url
-    if not context.get('cache_url_root'):
-        log.warning('Not saved cache_url because no value for '
-                    'ckanext-archiver.cache_url_root in config')
-        raise ArchiveError(_('No value for ckanext-archiver.cache_url_root in config'))
-    cache_url = urljoin(str(context['cache_url_root']),
-                        '%s/%s' % (str(relative_archive_path), str(file_name)))
-    return {'cache_filepath': saved_file,
-            'cache_url': cache_url}
+        from werkzeug.datastructures import FileStorage as FlaskFileStorage
+        # we use the Upload class to push to our preferred filestorage solution
+        toUpload = {"fileStorage": FlaskFileStorage(
+            filename=file_name, stream=open(result['saved_file'], 'rb'), content_type=result['mimetype']),
+            "preserve_filename": True}
+        upload = uploader.get_uploader(save_file_folder)
+        upload.update_data_dict(toUpload, 'url_field', 'fileStorage', 'clear_field')
+        upload.upload(result['size'])
+        # delete temp file now that it's in real location
+        try:
+            os.remove(result['saved_file'])
+        except OSError:
+            pass
+
+        cache_url = urljoin(config.get('ckan.site_url', ''),
+                            "/dataset/{0}/resource/{1}/archive/{2}".format(
+                                resource['package_id'], resource['id'], file_name))
+        responsePayload = {
+            'cache_filepath': os.path.join(save_file_folder, file_name),
+            'cache_url': cache_url
+        }
+        logging.debug(
+            'file uploaded via Uploader to folder: %s, with filename: %s, responsePayload: %s', save_file_folder,
+            file_name, responsePayload)
+        return responsePayload
+    else:
+        # move the temp file to the resource's archival directory
+        saved_file = os.path.join(archive_dir, file_name)
+        shutil.move(result['saved_file'], saved_file)
+        log.info('Going to do chmod: %s', saved_file)
+        try:
+            os.chmod(saved_file, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)  # allow other users to read it
+        except Exception as e:
+            log.error('chmod failed %s: %s', saved_file, e)
+            raise
+        log.info('Archived resource as: %s', saved_file)
+
+        # calculate the cache_url
+        if not context.get('cache_url_root'):
+            log.warning('Not saved cache_url because no value for '
+                        'ckanext-archiver.cache_url_root in config')
+            raise ArchiveError(_('No value for ckanext-archiver.cache_url_root in config'))
+        cache_url = urljoin(str(context['cache_url_root']),
+                            '%s/%s' % (relative_archive_path, file_name))
+        return {'cache_filepath': saved_file,
+                'cache_url': cache_url}
 
 
 def notify_resource(resource, queue, cache_filepath):
@@ -573,7 +634,7 @@ def notify_resource(resource, queue, cache_filepath):
                                         cache_filepath=cache_filepath)
 
 
-def notify_package(package, queue):
+def notify_package(package, queue='bulk'):
     '''
     Broadcasts an IPipe notification that a package archival has taken place
     (or at least the archival object is changed somehow). e.g.
@@ -590,7 +651,6 @@ def get_plugins_waiting_on_ipipe():
 
 
 def verify_https():
-    from ckan.plugins.toolkit import config
     return toolkit.asbool(config.get('ckanext-archiver.verify_https', True))
 
 
@@ -607,7 +667,6 @@ def _set_user_agent_string(headers):
     Update the passed headers object with a `User-Agent` key, if there is a
     USER_AGENT_STRING option in settings.
     '''
-    from ckanext.archiver import default_settings as settings
     ua_str = settings.USER_AGENT_STRING
     if ua_str is not None:
         headers['User-Agent'] = ua_str
@@ -629,6 +688,7 @@ def tidy_url(url):
     except Exception:
         parts = list(urlparse(url))
         parts[2] = quote(parts[2].encode('utf-8'))
+        parts[1] = quote(parts[1].encode('utf-8'))
         url = urlunparse(parts)
     url = str(url)
 
@@ -656,7 +716,7 @@ def tidy_url(url):
     return url
 
 
-def _save_resource(resource, response, max_file_size, chunk_size=1024*16):
+def _save_resource(resource, response, max_file_size, chunk_size=1024 * 16):
     """
     Write the response content to disk.
 
@@ -694,10 +754,7 @@ def save_archival(resource, status_id, reason, url_redirected_to,
 
     May propagate a CkanError.
     '''
-    now = datetime.datetime.now()
-
-    from ckanext.archiver.model import Archival, Status
-    from ckan import model
+    now = datetime.datetime.utcnow()
 
     archival = Archival.get_for_resource(resource['id'])
     first_archival = not archival
@@ -708,14 +765,6 @@ def save_archival(resource, status_id, reason, url_redirected_to,
     else:
         log.info('Archival from before: %r', archival)
         previous_archival_was_broken = archival.is_broken
-
-    try:
-        revision = model.Session.query(model.Revision) \
-            .get(resource['revision_id'])
-        archival.resource_timestamp = revision.timestamp
-    except AttributeError:
-        # CKAN 2.9 doesn't have revisions, so we can't get a timestamp
-        pass
 
     # Details of the latest archival attempt
     archival.status_id = status_id
@@ -764,7 +813,6 @@ def requests_wrapper(log, func, *args, **kwargs):
     runs:
         res = requests.get(url, timeout=url_timeout)
     '''
-    from .requests_ssl import SSLv3Adapter
     try:
         try:
             response = func(*args, **kwargs)
@@ -856,17 +904,15 @@ def api_request(context, resource):
         return download_dict
 
 
-def is_id(id_string):
-    '''Tells the client if the string looks like a revision id or not'''
-    reg_ex = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    return bool(re.match(reg_ex, id_string))
-
-
 def response_is_an_api_error(response_body):
     '''Some APIs return errors as the response body, but HTTP status 200. So we
     need to check response bodies for these error messages.
     '''
-    response_sample = response_body[:250]  # to allow for <?xml> and <!DOCTYPE> lines
+    try:
+        response_sample = str(response_body[:250])  # to allow for <?xml> and <!DOCTYPE> lines
+    except UnicodeDecodeError:
+        # not a text response
+        return False
 
     # WMS spec
     # e.g. https://map.bgs.ac.uk/ArcGIS/services/BGS_Detailed_Geology/MapServer/WMSServer?service=abc
