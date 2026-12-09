@@ -167,8 +167,7 @@ def _get_packages_and_resources_in_args(identifiers, queue):
                     queue = 'priority'
                 continue
             else:
-                log.error('Could not recognize as a group, package '
-                          'or resource: %r', identifier)
+                log.error('Could not recognize as a group, package or resource: %r', identifier)
                 sys.exit(1)
     else:
         # all packages
@@ -362,7 +361,8 @@ def report(output_file, delete=False):
 
 
 def migrate():
-    """ Adds any missing columns to the database table for Archival by
+    """
+    Adds any missing columns to the database table for Archival by
     checking the schema and adding those that are missing.
 
     If you wish to add a column, add the column name and sql

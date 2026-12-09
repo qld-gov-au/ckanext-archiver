@@ -7,21 +7,19 @@ from ckan import plugins as p
 import ckan.plugins.toolkit as tk
 
 from ckanext.report.interfaces import IReport
-from . import helpers, lib
+from . import blueprints, cli, helpers, lib
 from .interfaces import IPipe
 from .logic import action, auth
 from .model import Archival, aggregate_archivals_for_a_dataset
-from .plugin_mixins.flask_plugin import MixinPlugin
 from .tasks import notify_package
 
 log = logging.getLogger(__name__)
 
 
-class ArchiverPlugin(MixinPlugin, p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
+class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
     """
     Registers to be notified whenever CKAN resources are created or their URLs
-    change, and will create a new ckanext.archiver celery task to archive the
-    resource.
+    change, and will create a new ckanext.archiver job to archive the resource.
     """
     p.implements(p.IDomainObjectModification, inherit=True)
     p.implements(IReport)
@@ -30,6 +28,8 @@ class ArchiverPlugin(MixinPlugin, p.SingletonPlugin, p.toolkit.DefaultDatasetFor
     p.implements(p.IAuthFunctions)
     p.implements(p.ITemplateHelpers)
     p.implements(p.IPackageController, inherit=True)
+    p.implements(p.IBlueprint)
+    p.implements(p.IClick)
 
     # IDomainObjectModification
 
@@ -39,11 +39,11 @@ class ArchiverPlugin(MixinPlugin, p.SingletonPlugin, p.toolkit.DefaultDatasetFor
 
         log.debug('Notified of package event: %s %s', entity.name, operation)
 
-        package_status = self._is_it_sufficient_change_to_run_archiver(entity, operation)
-        if package_status:
+        run_archiver = self._is_it_sufficient_change_to_run_archiver(entity, operation)
+        if run_archiver:
             log.debug('Creating archiver task: %s', entity.name)
             lib.create_archiver_package_task(entity, 'priority')
-        elif package_status is None:
+        elif run_archiver is None:
             notify_package({'id': entity.id})
 
     def _is_it_sufficient_change_to_run_archiver(self, package, operation):
@@ -56,7 +56,7 @@ class ArchiverPlugin(MixinPlugin, p.SingletonPlugin, p.toolkit.DefaultDatasetFor
         Returns False if the dataset has been deleted, or contains only
         unchanged links.
 
-        Returns None if the no changes were detected, but uploaded files are present.
+        Returns None if no changes were detected, but uploaded files are present.
         This indicates that archival is not needed but downstream processes can still run.
         '''
         if operation == 'new':
@@ -226,13 +226,25 @@ class ArchiverPlugin(MixinPlugin, p.SingletonPlugin, p.toolkit.DefaultDatasetFor
         pkg_dict.pop('archiver', None)
         return pkg_dict
 
+    # IBlueprint
+
+    def get_blueprint(self):
+        return blueprints.get_blueprints()
+
+    # IClick
+
+    def get_commands(self):
+        return cli.get_commands()
+
 
 class TestIPipePlugin(p.SingletonPlugin):
     """
     """
     p.implements(IPipe, inherit=True)
 
-    calls = []
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.calls = []
 
     def reset(self):
         self.calls = []

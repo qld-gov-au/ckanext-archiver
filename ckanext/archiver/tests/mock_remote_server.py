@@ -123,7 +123,8 @@ class MockEchoTestServer(MockHTTPServer):
 
         from webob import Request
         request = Request(environ)
-        status = int(_get_str_params(request).get('status', '200'))
+        request_params = _get_str_params(request)
+        status = int(request_params.get('status', '200'))
         # if 'redirect' in _get_str_params(redirect):
         #     params = dict([(key, value) for param in _get_str_params(request) \
         #                    if key != 'redirect'])
@@ -132,27 +133,27 @@ class MockEchoTestServer(MockHTTPServer):
         #     resp = make_response(render_template('error.html'), redirect_status)
         #     resp.headers['Location'] = url_for(request.path, params)
         #     return resp
-        if 'content_var' in _get_str_params(request):
-            content = _get_str_params(request).get('content_var')
+        if 'content_var' in request_params:
+            content = request_params.get('content_var')
             content = self.get_content(content)
-        elif 'content_long' in _get_str_params(request):
+        elif 'content_long' in request_params:
             content = '*' * 1000001
         else:
-            content = _get_str_params(request).get('content', '')
-        if 'method' in _get_str_params(request) \
-                and request.method.lower() != _get_str_params(request)['method'].lower():
+            content = request_params.get('content', '')
+        if 'method' in request_params \
+                and request.method.lower() != request_params['method'].lower():
             content = ''
             status = 405
 
         headers = [
             item
-            for item in _get_str_params(request).items()
+            for item in request_params.items()
             if item[0] not in ('content', 'status')
         ]
-        if 'length' in _get_str_params(request):
-            cl = _get_str_params(request).get('length')
+        if 'length' in request_params:
+            cl = request_params.get('length')
             headers += [('Content-Length', cl)]
-        elif content and 'no-content-length' not in _get_str_params(request):
+        elif content and 'no-content-length' not in request_params:
             # Python 2 with old WebOb wants bytes,
             # Python 3 with new WebOb wants text,
             # so both want 'str'
@@ -197,17 +198,18 @@ class MockWmsServer(MockHTTPServer):
     def __call__(self, environ, start_response):
         from webob import Request
         request = Request(environ)
-        status = int(_get_str_params(request).get('status', '200'))
+        request_params = _get_str_params(request)
+        status = int(request_params.get('status', '200'))
         headers = [('Content-Type', 'text/plain')]
         # e.g. params ?service=WMS&request=GetCapabilities&version=1.1.1
-        if _get_str_params(request).get('service') != 'WMS':
+        if request_params.get('service') != 'WMS':
             status = 200
             content = ERROR_WRONG_SERVICE
-        elif _get_str_params(request).get('request') != 'GetCapabilities':
+        elif request_params.get('request') != 'GetCapabilities':
             status = 405
             content = '"request" param wrong'
-        elif 'version' in _get_str_params(request) and \
-                _get_str_params(request).get('version') != self.wms_version:
+        elif 'version' in request_params and \
+                request_params.get('version') != self.wms_version:
             status = 405
             content = '"version" not compatible - need to be %s' % self.wms_version
         elif self.wms_version == '1.1.1':
@@ -232,13 +234,14 @@ class MockWfsServer(MockHTTPServer):
     def __call__(self, environ, start_response):
         from webob import Request
         request = Request(environ)
-        status = int(_get_str_params(request).get('status', '200'))
+        request_params = _get_str_params(request)
+        status = int(request_params.get('status', '200'))
         headers = [('Content-Type', 'text/plain')]
         # e.g. params ?service=WFS&request=GetCapabilities
-        if _get_str_params(request).get('service') != 'WFS':
+        if request_params.get('service') != 'WFS':
             status = 200
             content = ERROR_WRONG_SERVICE
-        elif _get_str_params(request).get('request') != 'GetCapabilities':
+        elif request_params.get('request') != 'GetCapabilities':
             status = 405
             content = '"request" param wrong'
         else:
