@@ -13,7 +13,7 @@ from ckan.tests import helpers as ckan_helpers, factories as ckan_factories
 from ckanext.archiver import default_settings, model as archiver_model
 
 
-# enable celery logging for when you run nosetests -s
+# enable job queue logging for when you run nosetests -s
 log = logging.getLogger('ckanext.archiver.plugin')
 
 

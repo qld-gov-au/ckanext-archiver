@@ -29,7 +29,7 @@ from ckanext.archiver.tasks import (link_checker,
                                     )
 
 
-# enable celery logging for when you run nosetests -s
+# enable job queue logging for when you run nosetests -s
 log = logging.getLogger('ckanext.archiver.tasks')
 
 

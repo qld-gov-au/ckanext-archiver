@@ -107,16 +107,16 @@ def update_resource(resource_id=None, queue='bulk'):
     # HACK because of race condition #1481
     sleep(2)
 
-    # Do all work in a sub-routine since it can then be tested without celery.
+    # Do all work in a sub-routine since it can then be tested without job queue.
     # Also put try/except around it is easier to monitor ckan's log rather than
-    # celery's task status.
+    # job status.
     try:
         result = _update_resource(resource_id, queue, log)
         return result
     except Exception as e:
         if os.environ.get('DEBUG'):
             raise
-        # Any problem at all is logged and reraised so that celery can log it too
+        # Any problem at all is logged and reraised so that the job queue can log it too
         log.error('Error occurred during archiving resource: %s\nResource: %r',
                   e, resource_id)
         raise
@@ -130,15 +130,15 @@ def update_package(package_id=None, queue='bulk'):
     log.info('Starting update_package task: package_id=%r queue=%s',
              package_id, queue)
 
-    # Do all work in a sub-routine since it can then be tested without celery.
+    # Do all work in a sub-routine since it can then be tested without job queue.
     # Also put try/except around it is easier to monitor ckan's log rather than
-    # celery's task status.
+    # job status.
     try:
         _update_package(package_id, queue, log)
     except Exception as e:
         if os.environ.get('DEBUG'):
             raise
-        # Any problem at all is logged and reraised so that celery can log it
+        # Any problem at all is logged and reraised so that the job queue can log it
         # too
         log.error('Error occurred during archiving package: %s\nPackage: %s',
                   e, package_id)
@@ -202,13 +202,13 @@ def _update_resource(resource_id, queue, log):
 
     Params:
       resource - resource dict
-      queue - name of the celery queue
+      queue - name of the job queue
 
     Should only raise on a fundamental error:
       ArchiverError
       CkanError
 
-    Returns a JSON dict, ready to be returned from the celery task giving a
+    Returns a JSON dict, ready to be returned from the task giving a
     success status:
         {
             'resource': the updated resource dict,
@@ -301,7 +301,7 @@ def _update_resource(resource_id, queue, log):
             _save(Status.by_text('Archived successfully'), '', resource,
                   download_result_mock['url_redirected_to'], download_result_mock, archive_result_mock)
 
-            # The return value is only used by tests. Serialized for Celery.
+            # The return value is only used by tests. Serialized for job queue.
             return json.dumps(dict(download_result_mock, **archive_result_mock))
             # endif: processing locally uploaded resource
 
@@ -375,7 +375,7 @@ def _update_resource(resource_id, queue, log):
     _save(Status.by_text('Archived successfully'), '', resource,
           download_result['url_redirected_to'], download_result, archive_result)
 
-    # The return value is only used by tests. Serialized for Celery.
+    # The return value is only used by tests. Serialized for job queue.
     return json.dumps(dict(download_result, **archive_result))
 
 
@@ -588,7 +588,7 @@ def archive_resource(context, resource, log, result=None, url_timeout=30):
         upload = uploader.get_uploader(save_file_folder)
         upload.update_data_dict(toUpload, 'url_field', 'fileStorage', 'clear_field')
         upload.upload(result['size'])
-        # delete temp file now that its in real location
+        # delete temp file now that it's in real location
         try:
             os.remove(result['saved_file'])
         except OSError:
