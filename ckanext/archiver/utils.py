@@ -443,7 +443,7 @@ def migrate_archiver_dirs():
 
         # change the cache_url and cache_filepath
         new_cache_url = '/'.join((url_base, res_id[:2], res_id, filename))
-        print(f'cache_filepath: "{resource.extras.get('cache_filepath')}" -> "{new_filepath}"')
+        print('cache_filepath: "{}" -> "{}"'.format(resource.extras.get('cache_filepath'), new_filepath))
         print(f'cache_url: "{resource.cache_url}" -> "{new_cache_url}"')
         context = {'model': model, 'user': site_user['name'], 'ignore_auth': True, 'session': model.Session}
         data_dict = {'id': resource.id}
@@ -549,9 +549,9 @@ def delete_files_larger_than_max_content_length():
             else:
                 os.unlink(filepath)
         except OSError:
-            print(f'ERROR deleting {filepath.decode('utf8')}')
+            print(f"ERROR deleting {filepath.decode('utf8')}")
         else:
             archival.cache_filepath = None
             model.Session.commit()
             model.Session.flush()
-            print(f'..deleted {filepath.decode('utf8')}')
+            print(f"..deleted {filepath.decode('utf8')}")
