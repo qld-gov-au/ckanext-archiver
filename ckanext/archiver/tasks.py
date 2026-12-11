@@ -1,6 +1,13 @@
 
 import copy
-import datetime
+from datetime import datetime
+
+try:
+    from datetime import UTC
+except ImportError:
+    from datetime import timezone
+    UTC = timezone.utc  # noqa: UP017
+
 import hashlib
 import http.client
 import json
@@ -759,7 +766,7 @@ def save_archival(resource, status_id, reason, url_redirected_to,
 
     May propagate a CkanError.
     '''
-    now = datetime.datetime.now(tz=datetime.UTC)
+    now = datetime.now(tz=UTC)
 
     archival = Archival.get_for_resource(resource['id'])
     first_archival = not archival
