@@ -72,5 +72,6 @@ class TestPlugin:
             ckan_helpers.call_action('resource_patch', id=resource['id'])
             create_task.assert_not_called()
 
+    @pytest.mark.ckan_config('ckan.site_url', 'http://test.ckan.net')
     def test_user_agent_string(self):
-        assert default_settings.USER_AGENT_STRING == 'CKAN http://test.ckan.net ckanext-archiver'
+        assert default_settings.get_user_agent_string() == 'CKAN http://test.ckan.net ckanext-archiver'

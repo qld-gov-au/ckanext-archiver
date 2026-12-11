@@ -676,7 +676,7 @@ def _set_user_agent_string(headers):
     Update the passed headers object with a `User-Agent` key, if there is a
     USER_AGENT_STRING option in settings.
     '''
-    ua_str = settings.USER_AGENT_STRING
+    ua_str = settings.get_user_agent_string()
     if ua_str is not None:
         headers['User-Agent'] = ua_str
     return headers
