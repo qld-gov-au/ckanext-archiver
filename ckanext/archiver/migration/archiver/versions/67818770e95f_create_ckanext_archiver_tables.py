@@ -6,11 +6,11 @@ Create Date: 2026-01-09 13:19:51.948465
 
 """
 
-from alembic import op
-import sqlalchemy as sa
 from datetime import datetime
 from uuid import uuid4
 
+import sqlalchemy as sa
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "67818770e95f"

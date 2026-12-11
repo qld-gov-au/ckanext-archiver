@@ -1,5 +1,6 @@
 import os
-from flask import Flask, request, make_response
+
+from flask import Flask, make_response, request
 
 
 def create_app():
@@ -41,10 +42,10 @@ def create_app():
 
         content = request.args.get('content', '')
 
-        if request.args.get('service') == 'WMS':
-            if request.args.get('request') == 'GetCapabilities':
-                if request.args.get('version') == "1.3":
-                    content = get_file_content('wms_getcap_1.3.xml')
+        if request.args.get('service') == 'WMS' \
+                and request.args.get('request') == 'GetCapabilities' \
+                and request.args.get('version') == "1.3":
+            content = get_file_content('wms_getcap_1.3.xml')
 
         response = make_response(content, status)
 
@@ -65,10 +66,10 @@ def create_app():
         status = int(request.args.get('status', 200))
         content = request.args.get('content', '')
 
-        if request.args.get('service') == 'WMS':
-            if request.args.get('request') == 'GetCapabilities':
-                if request.args.get('version') == "1.1.1":
-                    content = get_file_content('wms_getcap_1.1.1.xml')
+        if request.args.get('service') == 'WMS' \
+                and request.args.get('request') == 'GetCapabilities' \
+                and request.args.get('version') == "1.1.1":
+            content = get_file_content('wms_getcap_1.1.1.xml')
 
         response = make_response(content, status)
 
@@ -89,9 +90,9 @@ def create_app():
         status = int(request.args.get('status', 200))
         content = request.args.get('content', '')
 
-        if request.args.get('service') == 'WFS':
-            if request.args.get('request') == 'GetCapabilities':
-                content = get_file_content('wfs_getcap.xml')
+        if request.args.get('service') == 'WFS' and \
+                request.args.get('request') == 'GetCapabilities':
+            content = get_file_content('wfs_getcap.xml')
 
         response = make_response(content, status)
 

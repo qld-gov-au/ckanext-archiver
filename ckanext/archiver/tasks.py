@@ -1,38 +1,37 @@
-# encoding: utf-8
 
 import copy
 import datetime
 import hashlib
 import http.client
 import json
+import logging
 import mimetypes
 import os
-import requests
 import shutil
 import stat
 import tempfile
 from time import sleep
-from requests.packages import urllib3
-from urllib.parse import urlparse, urljoin, quote, urlunparse
+from urllib.parse import quote, urljoin, urlparse, urlunparse
 
-from ckan import model, logic, plugins as p
+import requests
+from ckan import logic, model
+from ckan import plugins as p
 from ckan.common import _
 from ckan.lib import uploader
 from ckan.lib.search.index import PackageSearchIndex
 from ckan.lib.uploader import ResourceUpload as DefaultResourceUpload
 from ckan.plugins import toolkit
 from ckan.plugins.toolkit import config
+from requests.packages import urllib3
 
-from . import interfaces as archiver_interfaces, \
-    default_settings as settings
-from .model import Status, Archival
+from . import default_settings as settings
+from . import interfaces as archiver_interfaces
+from .model import Archival, Status
 from .requests_ssl import SSLv3Adapter
-
-import logging
 
 log = logging.getLogger(__name__)
 
-ALLOWED_SCHEMES = set(('http', 'https', 'ftp'))
+ALLOWED_SCHEMES = {'http', 'https', 'ftp'}
 
 USER_AGENT = 'ckanext-archiver'
 
@@ -220,12 +219,12 @@ def _update_resource(resource_id, queue, log):
     resource = get_action('resource_show')(context_, {'id': resource_id})
 
     if not os.path.exists(settings.ARCHIVE_DIR):
-        log.info("Creating archive directory: %s" % settings.ARCHIVE_DIR)
+        log.info("Creating archive directory: %s", settings.ARCHIVE_DIR)
         os.mkdir(settings.ARCHIVE_DIR)
 
     def _save(status_id, exception, resource, url_redirected_to=None,
               download_result=None, archive_result=None):
-        reason = u'%s' % exception
+        reason = str(exception)
         save_archival(resource, status_id,
                       reason, url_redirected_to,
                       download_result, archive_result,
@@ -269,8 +268,8 @@ def _update_resource(resource_id, queue, log):
                     # if the uploader can't provide metadata,
                     # we just have to assume it's a local file.
                     hash, length = _file_hashnlength(filepath)
-                    content_type, content_encoding = mimetypes.guess_type(url)
-            except IOError as e:
+                    content_type, _content_encoding = mimetypes.guess_type(url)
+            except OSError as e:
                 log.error('Error while accessing uploaded resource %s: %s', filepath, e)
 
                 download_status_id = Status.by_text('URL request failed')
@@ -302,7 +301,7 @@ def _update_resource(resource_id, queue, log):
             return json.dumps(dict(download_result_mock, **archive_result_mock))
             # endif: processing locally uploaded resource
 
-    log.info("Attempting to download resource: %s" % resource['url'])
+    log.info("Attempting to download resource: %s", resource['url'])
     download_result = None
     download_status_id = Status.by_text('Archived successfully')
     context = {
@@ -412,16 +411,16 @@ def download(context, resource, url_timeout=30,
         url = context['site_url'].rstrip('/') + url
 
     hosted_externally = not url.startswith(config['ckan.site_url'])
-    if resource.get('url_type') == 'upload' and hosted_externally:
-        # ckanext-cloudstorage for example does that
 
-        # enable ckanext-archiver.archive_cloud for qa to work on cloud resources
-        # till https://github.com/ckan/ckanext-qa/issues/48 is resolved
-        # Warning: this will result in double storage of all files below archival filesize limit
+    # ckanext-cloudstorage for example does that
 
-        if not config.get('ckanext-archiver.archive_cloud', False):
-            raise ChooseNotToDownload('Skipping resource hosted externally to download resource: %s'
-                                      % url, url)
+    # enable ckanext-archiver.archive_cloud for qa to work on cloud resources
+    # till https://github.com/ckan/ckanext-qa/issues/48 is resolved
+    # Warning: this will result in double storage of all files below archival filesize limit
+    if resource.get('url_type') == 'upload' and hosted_externally \
+            and not config.get('ckanext-archiver.archive_cloud', False):
+        raise ChooseNotToDownload(
+            f'Skipping resource hosted externally to download resource: {url}', url)
 
     headers = _set_user_agent_string({})
 
@@ -437,15 +436,15 @@ def download(context, resource, url_timeout=30,
     res = requests_wrapper(log, method_func, url, **kwargs)
     url_redirected_to = res.url if url != res.url else None
 
-    if context.get('previous') and ('etag' in res.headers):
-        if context.get('previous').etag == res.headers['etag']:
-            log.info("ETAG matches, not downloading content")
-            raise NotChanged("etag suggests content has not changed")
+    if context.get('previous') and ('etag' in res.headers) \
+            and context.get('previous').etag == res.headers['etag']:
+        log.info("ETAG matches, not downloading content")
+        raise NotChanged("etag suggests content has not changed")
 
     if not res.ok:  # i.e. 404 or something
-        raise DownloadError('Server reported status error: %s %s' %
-                            (res.status_code, res.reason),
-                            url_redirected_to)
+        raise DownloadError(
+            f'Server reported status error: {res.status_code} {res.reason}',
+            url_redirected_to)
     log.info('GET started successfully. Content headers: %r', res.headers)
 
     # record headers
@@ -563,12 +562,13 @@ def archive_resource(context, resource, log, result=None, url_timeout=30):
         if not os.path.exists(archive_dir):
             os.makedirs(archive_dir, exist_ok=True)
     # try to get a file name from the url
-    parsed_url = urlparse(resource.get('url'))
     try:
-        file_name = parsed_url.path.split('/')[-1] or 'resource'
-        file_name = file_name.strip()  # trailing spaces cause problems
-        file_name = file_name.encode('ascii', 'ignore')  # e.g. u'\xa3' signs
-    except Exception:
+        parsed_url = urlparse(resource.get('url'))
+        # get the portion after the last slash
+        file_name = parsed_url.path.split('/')[-1].strip()
+        # drop non-ASCII characters
+        file_name = file_name.encode('ascii', 'ignore').decode() or 'resource'
+    except (AttributeError, TypeError, ValueError):
         file_name = "resource"
 
     if uploaderHasDownloadEnabled:
@@ -577,28 +577,30 @@ def archive_resource(context, resource, log, result=None, url_timeout=30):
 
         from werkzeug.datastructures import FileStorage as FlaskFileStorage
         # we use the Upload class to push to our preferred filestorage solution
-        toUpload = {"fileStorage": FlaskFileStorage(
-            filename=file_name, stream=open(result['saved_file'], 'rb'), content_type=result['mimetype']),
-            "preserve_filename": True}
-        upload = uploader.get_uploader(save_file_folder)
-        upload.update_data_dict(toUpload, 'url_field', 'fileStorage', 'clear_field')
-        upload.upload(result['size'])
+        with open(result['saved_file'], 'rb') as stream:
+            toUpload = {"fileStorage": FlaskFileStorage(
+                filename=file_name, stream=stream, content_type=result['mimetype']),
+                "preserve_filename": True}
+            upload = uploader.get_uploader(save_file_folder)
+            upload.update_data_dict(toUpload, 'url_field', 'fileStorage', 'clear_field')
+            upload.upload(result['size'])
         # delete temp file now that it's in real location
         try:
             os.remove(result['saved_file'])
         except OSError:
             pass
 
-        cache_url = urljoin(config.get('ckan.site_url', ''),
-                            "/dataset/{0}/resource/{1}/archive/{2}".format(
-                                resource['package_id'], resource['id'], file_name))
+        cache_url = urljoin(
+            config.get('ckan.site_url', ''),
+            f"/dataset/{resource['package_id']}/resource/{resource['id']}/archive/{file_name}"
+        )
         responsePayload = {
             'cache_filepath': os.path.join(save_file_folder, file_name),
             'cache_url': cache_url
         }
-        logging.debug(
-            'file uploaded via Uploader to folder: %s, with filename: %s, responsePayload: %s', save_file_folder,
-            file_name, responsePayload)
+        log.debug(
+            'file uploaded via Uploader to folder: %s, with filename: %s, responsePayload: %s',
+            save_file_folder, file_name, responsePayload)
         return responsePayload
     else:
         # move the temp file to the resource's archival directory
@@ -618,7 +620,7 @@ def archive_resource(context, resource, log, result=None, url_timeout=30):
                         'ckanext-archiver.cache_url_root in config')
             raise ArchiveError(_('No value for ckanext-archiver.cache_url_root in config'))
         cache_url = urljoin(str(context['cache_url_root']),
-                            '%s/%s' % (relative_archive_path, file_name))
+                            f'{relative_archive_path}/{file_name}')
         return {'cache_filepath': saved_file,
                 'cache_url': cache_url}
 
@@ -683,18 +685,21 @@ def tidy_url(url):
 
     # Find out if it has unicode characters, and if it does, quote them
     # so we are left with an ascii string
-    try:
-        url = url.decode('ascii')
-    except Exception:
-        parts = list(urlparse(url))
-        parts[2] = quote(parts[2].encode('utf-8'))
-        parts[1] = quote(parts[1].encode('utf-8'))
-        url = urlunparse(parts)
-    url = str(url)
+    if isinstance(url, bytes):
+        url = url.decode('utf-8', errors='replace')
 
     # strip whitespace from url
     # (browsers appear to do this)
     url = url.strip()
+
+    try:
+        url.encode('ascii')
+    except UnicodeEncodeError:
+        parts = list(urlparse(url))
+        parts[2] = quote(parts[2])
+        parts[1] = quote(parts[1], safe=':@')
+        url = urlunparse(parts)
+    url = str(url)
 
     # Use urllib3 to parse the url ahead of time, since that is what
     # requests uses, but when it does it during a GET, errors are not
@@ -754,7 +759,7 @@ def save_archival(resource, status_id, reason, url_redirected_to,
 
     May propagate a CkanError.
     '''
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(tz=datetime.UTC)
 
     archival = Archival.get_for_resource(resource['id'])
     first_archival = not archival
@@ -788,9 +793,9 @@ def save_archival(resource, status_id, reason, url_redirected_to,
         archival.first_failure = None
         archival.failure_count = 0
     else:
-        log.info('First_archival=%r Previous_broken=%r Failure_count=%r' %
-                 (first_archival, previous_archival_was_broken,
-                  archival.failure_count))
+        log.info('First_archival=%r Previous_broken=%r Failure_count=%r',
+                 first_archival, previous_archival_was_broken,
+                 archival.failure_count)
         if first_archival or previous_archival_was_broken is False:
             # i.e. this is the first failure (or the first archival)
             archival.first_failure = now
@@ -848,8 +853,7 @@ def ogc_request(context, resource, service, wms_version):
     # Remove parameters
     url = url.split('?')[0]
     # Add WMS GetCapabilities parameters
-    url += '?service=%s&request=GetCapabilities&version=%s' % \
-           (service, wms_version)
+    url = f'{url}?service={service}&request=GetCapabilities&version={wms_version}'
     resource['url'] = url
     # Make the request
     response = download(context, resource)
@@ -983,7 +987,7 @@ def link_checker(context, data):
         raise LinkHeadRequestError(_('Too many redirects'))
     except requests.exceptions.RequestException as e:
         raise LinkHeadRequestError(_('Error during request: %s') % e)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         raise LinkHeadRequestError(_('Error with the request: %s') % e)
     else:
         if res.status_code == 405:

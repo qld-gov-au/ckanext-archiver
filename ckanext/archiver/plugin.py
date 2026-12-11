@@ -1,12 +1,12 @@
-# encoding: utf-8
 
 import logging
 
+import ckan.plugins.toolkit as tk
 from ckan import model
 from ckan import plugins as p
-import ckan.plugins.toolkit as tk
 
 from ckanext.report.interfaces import IReport
+
 from . import blueprints, cli, helpers, lib
 from .interfaces import IPipe
 from .logic import action, auth
@@ -80,7 +80,7 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
             log.debug("Deleted package - won't archive")
             return False
         if len(activity_list) <= 1:
-            log.warn('No sign of previous package - will archive anyway')
+            log.warning('No sign of previous package - will archive anyway')
             return True
         old_act = p.toolkit.get_action('activity_data_show')(context, {'id': activity_list[1]['id']})
         old_pkg_dict = old_act['package']
@@ -97,10 +97,9 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
             return True
 
         # have any resources been added or deleted?
-        old_resources = dict((res['id'], res)
-                             for res in old_pkg_dict['resources'])
+        old_resources = {res['id']: res for res in old_pkg_dict['resources']}
         old_res_ids = set(old_resources.keys())
-        new_res_ids = set((res.id for res in package.resources))
+        new_res_ids = {res.id for res in package.resources}
         deleted_res_ids = old_res_ids - new_res_ids
         if deleted_res_ids:
             log.debug('Deleted resources - will archive. res_ids=%r',
@@ -183,9 +182,9 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
     # ITemplateHelpers
 
     def get_helpers(self):
-        return dict((name, function) for name, function
-                    in list(helpers.__dict__.items())
-                    if callable(function) and name[0] != '_')
+        return {name: function for name, function
+                in list(helpers.__dict__.items())
+                if callable(function) and name[0] != '_'}
 
     # IPackageController
 
@@ -209,7 +208,7 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
         pkg_dict['archiver'] = dataset_archival
 
         # resources
-        archivals_by_res_id = dict((a.resource_id, a) for a in archivals)
+        archivals_by_res_id = {a.resource_id: a for a in archivals}
         for res in pkg_dict['resources']:
             archival = archivals_by_res_id.get(res['id'])
             if archival:
@@ -238,8 +237,6 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
 
 
 class TestIPipePlugin(p.SingletonPlugin):
-    """
-    """
     p.implements(IPipe, inherit=True)
 
     def __init__(self, *args, **kwargs):

@@ -1,4 +1,3 @@
-# encoding: utf-8
 
 import ckan.plugins as p
 
@@ -21,13 +20,13 @@ def get_resources(state='active', publisher_ref=None, resource_id=None,
         publisher = model.Group.get(publisher_ref)
         assert publisher
         resources = resources.filter(model.Package.owner_org == publisher.id)
-        criteria.append('Publisher:%s' % publisher.name)
+        criteria.append(f'Publisher:{publisher.name}')
     if dataset_name:
         resources = resources.filter(model.Package.name == dataset_name)
-        criteria.append('Dataset:%s' % dataset_name)
+        criteria.append(f'Dataset:{dataset_name}')
     if resource_id:
         resources = resources.filter(model.Resource.id == resource_id)
-        criteria.append('Resource:%s' % resource_id)
+        criteria.append(f'Resource:{resource_id}')
     resources = resources.all()
-    print('%i resources (%s)' % (len(resources), ' '.join(criteria)))
+    print('{} resources ({})'.format(len(resources), ' '.join(criteria)))
     return resources

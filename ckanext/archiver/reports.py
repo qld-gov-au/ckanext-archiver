@@ -1,11 +1,9 @@
-# encoding: utf-8
-
 import copy
 from collections import OrderedDict
 
+from ckan import model
+from ckan import plugins as p
 from ckan.common import _
-import ckan.model as model
-import ckan.plugins as p
 
 from ckanext.report import lib
 
@@ -29,13 +27,14 @@ def broken_links_index(include_sub_organizations=False):
         .filter(model.Group.state == 'active').all()
     for org in add_progress_bar(
             orgs, 'Part 1/2' if include_sub_organizations else None):
-        archivals = (model.Session.query(Archival)
-            .filter(Archival.is_broken == True) # noqa
-            .join(model.Package, Archival.package_id == model.Package.id)
-            .filter(model.Package.owner_org == org.id)
-            .filter(model.Package.state == 'active')
-            .join(model.Resource, Archival.resource_id == model.Resource.id)
-            .filter(model.Resource.state == 'active'))
+        archivals = (
+            model.Session.query(Archival)
+                 .filter(Archival.is_broken is True)
+                 .join(model.Package, Archival.package_id == model.Package.id)
+                 .filter(model.Package.owner_org == org.id)
+                 .filter(model.Package.state == 'active')
+                 .join(model.Resource, Archival.resource_id == model.Resource.id)
+                 .filter(model.Resource.state == 'active'))
         broken_resources = archivals.count()
         broken_datasets = archivals.distinct(model.Package.id).count()
         num_datasets = model.Session.query(model.Package)\
@@ -86,7 +85,7 @@ def broken_links_index(include_sub_organizations=False):
     num_resources = 0
     for org_name, org_counts in results.items():
         data.append(OrderedDict((
-            ('organization_title', results[org_name]['organization_title']),
+            ('organization_title', org_counts['organization_title']),
             ('organization_name', org_name),
             ('package_count', org_counts['packages']),
             ('resource_count', org_counts['resources']),
@@ -142,19 +141,20 @@ def broken_links_for_organization(organization, include_sub_organizations=False)
     name = org.name
     title = org.title
 
-    archivals = (model.Session.query(Archival, model.Package, model.Group).
-        filter(Archival.is_broken == True). # noqa
-        join(model.Package, Archival.package_id == model.Package.id).
-        filter(model.Package.state == 'active').
-        join(model.Resource, Archival.resource_id == model.Resource.id).
-        filter(model.Resource.state == 'active'))
+    archivals = (
+        model.Session.query(Archival, model.Package, model.Group)
+             .filter(Archival.is_broken is True)
+             .join(model.Package, Archival.package_id == model.Package.id)
+             .filter(model.Package.state == 'active')
+             .join(model.Resource, Archival.resource_id == model.Resource.id)
+             .filter(model.Resource.state == 'active'))
 
     if not include_sub_organizations:
         org_ids = [org.id]
         archivals = archivals.filter(model.Package.owner_org == org.id)
     else:
         # We want any organization_id that is part of this organization's tree
-        org_ids = ['%s' % child_org.id for child_org in lib.go_down_tree(org)]
+        org_ids = [str(child_org.id) for child_org in lib.go_down_tree(org)]
         archivals = archivals.filter(model.Package.owner_org.in_(org_ids))
 
     archivals = archivals.join(model.Group, model.Package.owner_org == model.Group.id)

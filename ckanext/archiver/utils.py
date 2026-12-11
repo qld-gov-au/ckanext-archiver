@@ -1,23 +1,29 @@
-# encoding: utf-8
 
 import csv
 import logging
 import os
 import re
 import shutil
-from sqlalchemy import func, text
-from collections import OrderedDict
 import sys
+from collections import OrderedDict
 from time import sleep
 from urllib.parse import urlparse
 
 from ckan import model
 from ckan.common import _, c
 from ckan.lib import uploader
-from ckan.plugins.toolkit import abort, check_access, \
-    config, get_action, NotAuthorized, ObjectNotFound
+from ckan.plugins.toolkit import (
+    NotAuthorized,
+    ObjectNotFound,
+    abort,
+    check_access,
+    config,
+    get_action,
+)
+from sqlalchemy import func, text
 
-from . import default_settings as settings, lib, tasks
+from . import default_settings as settings
+from . import lib, tasks
 from .model import Archival, init_tables
 
 log = logging.getLogger(__name__)
@@ -55,12 +61,13 @@ def archive_download(id, resource_id, filename=None):
         relative_archive_path = os.path.join(resource['id'][:2], resource['id'])
 
         # try to get a file name from the url
-        parsed_url = urlparse(resource.get('url'))
         try:
-            file_name = parsed_url.path.split('/')[-1] or 'resource'
-            file_name = file_name.strip()  # trailing spaces cause problems
-            file_name = file_name.encode('ascii', 'ignore')  # e.g. u'\xa3' signs
-        except Exception:
+            parsed_url = urlparse(resource.get('url'))
+            # get the portion after the last slash
+            file_name = parsed_url.path.split('/')[-1].strip()
+            # drop non-ASCII characters
+            file_name = file_name.encode('ascii', 'ignore').decode() or 'resource'
+        except (AttributeError, TypeError, ValueError):
             file_name = "resource"
 
         try:
@@ -198,21 +205,21 @@ def _get_packages_and_resources_in_args(identifiers, queue):
 
 def view(package_ref=None):
     r_q = model.Session.query(model.Resource).filter_by(state='active')
-    print('Resources: %i total' % r_q.count())
+    print(f'Resources: {r_q.count()} total')
     a_q = model.Session.query(Archival)
-    print('Archived resources: %i total' % a_q.count())
+    print(f'Archived resources: {a_q.count()} total')
     num_with_cache_url = a_q.filter(Archival.cache_url != '').count()
-    print('                    %i with cache_url' % num_with_cache_url)
+    print(f'                    {num_with_cache_url} with cache_url')
     last_updated_res = a_q.order_by(Archival.updated.desc()).first()
-    print('Latest archival: %s' % (last_updated_res.updated.strftime('%Y-%m-%d %H:%M') if last_updated_res else '(no)'))
+    print('Latest archival: {}'.format(last_updated_res.updated.strftime('%Y-%m-%d %H:%M') if last_updated_res else '(no)'))
 
     if package_ref:
         pkg = model.Package.get(package_ref)
-        print('Package %s %s' % (pkg.name, pkg.id))
+        print(f'Package {pkg.name} {pkg.id}')
         for res in pkg.resources:
-            print('Resource %s' % res.id)
+            print(f'Resource {res.id}')
             for archival in a_q.filter_by(resource_id=res.id):
-                print('* %r' % archival)
+                print(f'* {archival}')
 
 
 def clean_status():
@@ -234,16 +241,14 @@ def clean_cached_resources():
     q = model.Session.query(Archival).filter(Archival.cache_url != '')
     archivals = q.all()
     num_archivals = len(archivals)
-    progress = 0
-    for archival in archivals:
+    for i, archival in enumerate(archivals):
         archival.cache_url = None
         archival.cache_filepath = None
         archival.size = None
         archival.mimetype = None
         archival.hash = None
-        progress += 1
-        if progress % 1000 == 0:
-            print('Done %i/%i' % (progress, num_archivals))
+        if i % 1000 == 0:
+            print(f'Done {i}/{num_archivals}')
             model.Session.commit()
     model.Session.commit()
     model.Session.remove()
@@ -286,7 +291,7 @@ def report(output_file, delete=False):
                 else:
                     not_cached_deleted += 1
                 writer.writerow([resource.id, str(resource.extras),
-                                 "Resource not cached: {0}".format(resource.state)])
+                                 f"Resource not cached: {resource.state}"])
                 continue
 
             # Check that the cached file is there and readable
@@ -296,7 +301,7 @@ def report(output_file, delete=False):
                 else:
                     file_not_found_deleted += 1
 
-                writer.writerow([resource.id, fp.encode('utf-8'), "File not found: {0}".format(resource.state)])
+                writer.writerow([resource.id, fp.encode('utf-8'), f"File not found: {resource.state}"])
                 continue
 
             try:
@@ -323,27 +328,27 @@ def report(output_file, delete=False):
                     if delete:
                         try:
                             os.unlink(archived_path)
-                            log.info("Unlinked {0}".format(archived_path))
+                            log.info(f"Unlinked {archived_path}")
                             os.rmdir(root)
-                            log.info("Unlinked {0}".format(root))
+                            log.info(f"Unlinked {root}")
                             writer.writerow([m.groups(0)[0], archived_path, "Resource not found, file deleted"])
-                        except Exception as e:
-                            log.error("Failed to unlink {0}: {1}".format(archived_path, e))
+                        except OSError as e:
+                            log.error(f"Failed to unlink {archived_path}: {e}")
                     else:
                         writer.writerow([m.groups(0)[0], archived_path, "Resource not found"])
 
                     continue
 
     print("General info:")
-    print("  Permission error reading file: {0}".format(perm_error))
-    print("  file on disk but no resource: {0}".format(file_no_resource))
-    print("  Total resources: {0}".format(model.Session.query(model.Resource).count()))
+    print(f"  Permission error reading file: {perm_error}")
+    print(f"  file on disk but no resource: {file_no_resource}")
+    print(f"  Total resources: {model.Session.query(model.Resource).count()}")
     print("Active resource info:")
-    print("  No cache_filepath: {0}".format(not_cached_active))
-    print("  cache_filepath not on disk: {0}".format(file_not_found_active))
+    print(f"  No cache_filepath: {not_cached_active}")
+    print(f"  cache_filepath not on disk: {file_not_found_active}")
     print("Deleted resource info:")
-    print("  No cache_filepath: {0}".format(not_cached_deleted))
-    print("  cache_filepath not on disk: {0}".format(file_not_found_deleted))
+    print(f"  No cache_filepath: {not_cached_deleted}")
+    print(f"  cache_filepath not on disk: {file_not_found_deleted}")
 
 
 def migrate():
@@ -368,18 +373,18 @@ def migrate():
     MIGRATIONS_MODIFY = OrderedDict({})
 
     q = text("select column_name from INFORMATION_SCHEMA.COLUMNS where table_name = 'archival';")
-    current_cols = list([m[0] for m in model.Session.execute(q)])
+    current_cols = [m[0] for m in model.Session.execute(q)]
     for k, v in MIGRATIONS_ADD.items():
         if k not in current_cols:
-            log.info(u"Adding column '{0}'".format(k))
-            log.info(u"Executing '{0}'".format(v))
+            log.info(f"Adding column '{k}'")
+            log.info(f"Executing '{v}'")
             model.Session.execute(v)
             model.Session.commit()
 
     for k, v in MIGRATIONS_MODIFY.items():
         if k in current_cols:
-            log.info(u"Removing column '{0}'".format(k))
-            log.info(u"Executing '{0}'".format(v))
+            log.info(f"Removing column '{k}'")
+            log.info(f"Executing '{v}'")
             model.Session.execute(v)
             model.Session.commit()
     log.info("Migrations complete")
@@ -398,11 +403,11 @@ def migrate_archiver_dirs():
         if not resource.cache_url or resource.cache_url == 'None':
             continue
         if new_dir_regex.match(resource.cache_url):
-            print('Resource with new url already: %s' % resource.cache_url)
+            print(f'Resource with new url already: {resource.cache_url}')
             continue
         match = old_dir_regex.match(resource.cache_url)
         if not match:
-            print('ERROR Could not match url: %s' % resource.cache_url)
+            print(f'ERROR Could not match url: {resource.cache_url}')
             continue
         url_base, res_id, filename = match.groups()
         # check the package isn't deleted
@@ -415,7 +420,7 @@ def migrate_archiver_dirs():
             continue
 
         if url_base != site_url_base:
-            print('ERROR Base URL is incorrect: %r != %r' % (url_base, site_url_base))
+            print(f'ERROR Base URL is incorrect: {url_base} != {site_url_base}')
             continue
 
         # move the file
@@ -427,19 +432,19 @@ def migrate_archiver_dirs():
         if not os.path.exists(new_dir):
             os.mkdir(new_dir)
         if os.path.exists(new_path) and not os.path.exists(old_path):
-            print('File already moved: %s' % new_path)
+            print(f'File already moved: {new_path}')
         else:
-            print('File: "%s" -> "%s"' % (old_path, new_path))
+            print(f'File: "{old_path}" -> "{new_path}"')
             try:
                 shutil.move(old_path, new_path)
-            except IOError as e:
-                print('ERROR moving resource: %s' % e)
+            except OSError as e:
+                print(f'ERROR moving resource: {e}')
                 continue
 
         # change the cache_url and cache_filepath
         new_cache_url = '/'.join((url_base, res_id[:2], res_id, filename))
-        print('cache_filepath: "%s" -> "%s"' % (resource.extras.get('cache_filepath'), new_filepath))
-        print('cache_url: "%s" -> "%s"' % (resource.cache_url, new_cache_url))
+        print(f'cache_filepath: "{resource.extras.get('cache_filepath')}" -> "{new_filepath}"')
+        print(f'cache_url: "{resource.cache_url}" -> "{new_cache_url}"')
         context = {'model': model, 'user': site_user['name'], 'ignore_auth': True, 'session': model.Session}
         data_dict = {'id': resource.id}
         res_dict = get_action('resource_show')(context, data_dict)
@@ -450,7 +455,7 @@ def migrate_archiver_dirs():
         if result.get('id') == res_id:
             print('Successfully updated resource')
         else:
-            print('ERROR updating resource: %r' % result)
+            print(f'ERROR updating resource: {result}')
 
 
 def size_report():
@@ -494,9 +499,9 @@ def size_report():
             .all()[0][0]
         total_size = int(total_size or 0)
         total_sizes.append(total_size)
-        print('{:>15}{:>10,}{:>20,}'.format(size_bin[1], count, total_size))
+        print(f'{size_bin[1]:>15}{count:>10,}{total_size:>20,}')
         previous_bin = size_bin
-    print('Totals: {:,} {:,}'.format(sum(counts), sum(total_sizes)))
+    print(f'Totals: {sum(counts):,} {sum(total_sizes):,}')
 
 
 def delete_files_larger_than_max_content_length():
@@ -508,11 +513,10 @@ def delete_files_larger_than_max_content_length():
     total_size = int(model.Session.query(func.sum(Archival.size))
                      .filter(Archival.size > max_size)
                      .all()[0][0] or 0)
-    print('{} archivals above the {:,} threshold with total size {:,}'.format(
-        len(archivals), max_size, total_size))
+    print(f'{len(archivals)} archivals above the {max_size:,} threshold with total size {total_size:,}')
     input('Press Enter to DELETE them')
     for archival in archivals:
-        print('Deleting %r' % archival)
+        print(f'Deleting {archival}')
         resource = model.Resource.get(archival.resource_id)
         if resource.state == 'deleted':
             print('Nothing to delete - Resource is deleted - deleting archival')
@@ -545,9 +549,9 @@ def delete_files_larger_than_max_content_length():
             else:
                 os.unlink(filepath)
         except OSError:
-            print('ERROR deleting %s' % filepath.decode('utf8'))
+            print(f'ERROR deleting {filepath.decode('utf8')}')
         else:
             archival.cache_filepath = None
             model.Session.commit()
             model.Session.flush()
-            print('..deleted %s' % filepath.decode('utf8'))
+            print(f'..deleted {filepath.decode('utf8')}')

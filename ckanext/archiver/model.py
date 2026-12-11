@@ -1,15 +1,17 @@
-# encoding: utf-8
 
-from datetime import datetime
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Column, MetaData
-from sqlalchemy import types
-from sqlalchemy.ext.declarative import declarative_base
+try:
+    from datetime import UTC
+except ImportError:
+    from datetime import timezone
+    UTC = timezone.utc  # noqa: UP017
 
-import ckan.model as model
-
+from ckan import model
 from ckan.lib import dictization
+from sqlalchemy import Column, MetaData, types
+from sqlalchemy.ext.declarative import declarative_base
 
 log = __import__('logging').getLogger(__name__)
 
@@ -26,7 +28,7 @@ metadata = MetaData()
 # enum of all the archival statuses (singleton)
 # NB Be very careful changing these status strings. They are also used in
 # ckanext-qa tasks.py.
-class Status(object):
+class Status:
     _instance = None
 
     def __init__(self):
@@ -43,8 +45,7 @@ class Status(object):
             22: 'Download failure',
             23: 'System error during archival',
         }
-        self._by_text = dict((value, key)
-                             for key, value in self._by_id.items())
+        self._by_text = {value: key for key, value in self._by_id.items()}
 
     @classmethod
     def instance(cls):
@@ -117,17 +118,14 @@ class Archival(Base):
     last_success = Column(types.DateTime)
     failure_count = Column(types.Integer, default=0)
 
-    created = Column(types.DateTime, default=datetime.utcnow)
+    created = Column(types.DateTime, default=lambda: datetime.now(tz=UTC).replace(tzinfo=None))
     updated = Column(types.DateTime)
 
     def __repr__(self):
-        broken_details = '' if not self.is_broken else \
-                         ('%d failures' % self.failure_count)
+        broken_details = f'{self.failure_count} failures' if self.is_broken else ''
         package = model.Package.get(self.package_id)
-        package_name = package.name if package else '?%s?' % self.package_id
-        return '<Archival %s /dataset/%s/resource/%s %s>' % \
-            (broken_enum[self.is_broken], package_name, self.resource_id,
-             broken_details)
+        package_name = package.name if package else f'?{self.package_id}?'
+        return f'<Archival {broken_enum[self.is_broken]} /dataset/{package_name}/resource/{self.resource_id} {broken_details}>'
 
     @classmethod
     def get_for_resource(cls, resource_id):

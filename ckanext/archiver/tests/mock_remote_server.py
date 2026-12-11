@@ -2,15 +2,14 @@
 An HTTP server that listens on localhost and returns a variety of responses for
 mocking remote servers.
 """
+import os
 from contextlib import contextmanager
+from functools import reduce
 from http.client import responses
 from threading import Thread
 from time import sleep
-from wsgiref.simple_server import make_server
 from urllib.request import urlopen
-import socket
-import os
-from functools import reduce
+from wsgiref.simple_server import make_server
 
 
 def _get_str_params(request):
@@ -23,7 +22,7 @@ def _get_str_params(request):
         return request.params
 
 
-class MockHTTPServer(object):
+class MockHTTPServer:
     """
     Mock HTTP server that can take the place of a remote server for testing
     fetching of remote resources.
@@ -57,11 +56,11 @@ class MockHTTPServer(object):
         for port in range(*port_range):
             try:
                 server = make_server(host, port, self)
-            except socket.error:
+            except OSError:
                 continue
             break
         else:
-            raise Exception("Could not bind to a port in range %r" % (port_range,))
+            raise OSError(f"Could not bind to a port in range {port_range}")
 
         serving = True
 
@@ -73,16 +72,17 @@ class MockHTTPServer(object):
         thread.daemon = True
         thread.start()
         try:
-            yield 'http://%s:%d' % (host, port)
+            yield f'http://{host}:{port}'
         finally:
             serving = False
 
             # Call the server to make sure the waiting handle_request()
             # call completes. Set a very small timeout as we don't actually need to
-            # wait for a response. We don't care about exceptions here either.
+            # wait for a response.
             try:
-                urlopen("http://%s:%s/" % (host, port), timeout=0.01)
-            except Exception:
+                urlopen(f"http://{host}:{port}/", timeout=0.01)
+            except OSError:
+                # We don't care about exceptions here.
                 pass
 
     @classmethod
@@ -158,7 +158,7 @@ class MockEchoTestServer(MockHTTPServer):
         elif content and 'no-content-length' not in request_params:
             headers += [('Content-Length', bytes(len(content)))]
         start_response(
-            '%d %s' % (status, responses[status]),
+            f'{status} {responses[status]}',
             headers
         )
         return [content]
@@ -170,7 +170,7 @@ class MockTimeoutTestServer(MockHTTPServer):
     less than this to check handling timeout conditions.
     """
     def __init__(self, timeout):
-        super(MockTimeoutTestServer, self).__init__()
+        super().__init__()
         self.timeout = timeout
 
     def __call__(self, environ, start_response):
@@ -192,7 +192,7 @@ class MockWmsServer(MockHTTPServer):
     """
     def __init__(self, wms_version='1.3'):
         self.wms_version = wms_version
-        super(MockWmsServer, self).__init__()
+        super().__init__()
 
     def __call__(self, environ, start_response):
         from webob import Request
@@ -210,7 +210,7 @@ class MockWmsServer(MockHTTPServer):
         elif 'version' in request_params and \
                 request_params.get('version') != self.wms_version:
             status = 405
-            content = '"version" not compatible - need to be %s' % self.wms_version
+            content = f'"version" not compatible - need to be {self.wms_version}'
         elif self.wms_version == '1.1.1':
             status = 200
             content = get_file_content('wms_getcap_1.1.1.xml')
@@ -218,7 +218,7 @@ class MockWmsServer(MockHTTPServer):
             status = 200
             content = get_file_content('wms_getcap_1.3.xml')
         start_response(
-            '%d %s' % (status, responses[status]),
+            f'{status} {responses[status]}',
             headers
         )
         return [content]
@@ -228,7 +228,7 @@ class MockWfsServer(MockHTTPServer):
     """Acts like an OGC WFS server (well, one basic call)
     """
     def __init__(self):
-        super(MockWfsServer, self).__init__()
+        super().__init__()
 
     def __call__(self, environ, start_response):
         from webob import Request
@@ -247,7 +247,7 @@ class MockWfsServer(MockHTTPServer):
             status = 200
             content = get_file_content('wfs_getcap.xml')
         start_response(
-            '%d %s' % (status, responses[status]),
+            f'{status} {responses[status]}',
             headers
         )
         return [content]

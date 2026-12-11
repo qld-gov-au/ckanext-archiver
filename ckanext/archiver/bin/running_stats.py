@@ -31,10 +31,15 @@ print(package_stats.report())
 > not deleted: 70 spending-bristol, ...
 
 '''
-from __future__ import print_function
 
 import copy
 import datetime
+
+try:
+    from datetime import UTC
+except ImportError:
+    from datetime import timezone
+    UTC = timezone.utc  # noqa: UP017
 
 
 class StatsCount(dict):
@@ -43,8 +48,8 @@ class StatsCount(dict):
     report_value_limit = 150
 
     def __init__(self, *args, **kwargs):
-        self._start_time = datetime.datetime.utcnow()
-        super(StatsCount, self).__init__(*args, **kwargs)
+        self._start_time = datetime.datetime.now(tz=UTC)
+        super().__init__(*args, **kwargs)
 
     def _init_category(self, category):
         if category not in self:
@@ -64,7 +69,7 @@ class StatsCount(dict):
     def report(self, indent=1, order_by_title=False, show_time_taken=True):
         lines = []
         indent_str = '\t' * indent
-        report_dict = dict()
+        report_dict = {}
         for category in list(self.keys()):
             report_dict[category] = self.report_value(category)
 
@@ -76,29 +81,32 @@ class StatsCount(dict):
 
         for category, value_tuple in items:
             value = value_tuple[0]
-            lines.append(indent_str + '%s: %s' % (category, value))
+            lines.append(f'{indent_str}{category}: {value}')
         if not self:
             lines = [indent_str + 'None']
 
         if show_time_taken:
-            time_taken = datetime.datetime.utcnow() - self._start_time
-            lines.append(indent_str + 'Time taken (h:m:s): %s' % time_taken)
+            time_taken = datetime.datetime.now(tz=UTC) - self._start_time
+            lines.append(f'{indent_str}Time taken (h:m:s): {time_taken}')
         return '\n'.join(lines)
 
 
 class StatsList(StatsCount):
-    # {category:[values]}
-    _init_value = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(self, *args, **kwargs)
+        # {category:[values]}
+        self._init_value = []
 
     def add(self, category, value):
         self._init_category(category)
         self[category].append(value)
-        return '%s: %s' % (category, value)  # so you can log it too
+        return f'{category}: {value}'  # so you can log it too
 
     def report_value(self, category):
         value = self[category]
         number_of_values = len(value)
-        value_str = '%i %r' % (number_of_values, value)
+        value_str = f'{number_of_values} {value}'
         if len(value_str) > self.report_value_limit:
             value_str = value_str[:self.report_value_limit] + '...'
         return (value_str, number_of_values)

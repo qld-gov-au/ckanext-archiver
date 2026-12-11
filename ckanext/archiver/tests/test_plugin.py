@@ -1,17 +1,14 @@
-# encoding: utf-8
 
 import logging
+from unittest import mock
+
 import pytest
-try:
-    from unittest import mock
-except ImportError:
-    import mock
-
 from ckan import model
-from ckan.tests import helpers as ckan_helpers, factories as ckan_factories
+from ckan.tests import factories as ckan_factories
+from ckan.tests import helpers as ckan_helpers
 
-from ckanext.archiver import default_settings, model as archiver_model
-
+from ckanext.archiver import default_settings
+from ckanext.archiver import model as archiver_model
 
 # enable job queue logging for when you run nosetests -s
 log = logging.getLogger('ckanext.archiver.plugin')
@@ -21,7 +18,7 @@ def get_logger():
     return log
 
 
-class TestPlugin():
+class TestPlugin:
     """
     Tests for plugin 'is_it_sufficient_change_to_run_archiver?' logic.
     """
@@ -44,7 +41,7 @@ class TestPlugin():
 
     def test_package_unchanged(self):
         pkg = self._test_package()
-        print("Testing unchanged package [%s]" % pkg)
+        print(f"Testing unchanged package [{pkg}]")
 
         with mock.patch('ckanext.archiver.lib.create_archiver_package_task') as create_task:
             # add a placeholder modification so the activity stream gets updated
@@ -57,18 +54,18 @@ class TestPlugin():
     def test_link_resource_changed(self):
         pkg = self._test_package()
         resource = pkg['resources'][0]
-        print("Testing altered package [%s]" % pkg)
+        print(f"Testing altered package [{pkg}]")
 
         with mock.patch('ckanext.archiver.lib.create_archiver_package_task') as create_task:
             # add a placeholder modification so the activity stream gets updated
             resource = ckan_helpers.call_action('resource_patch', id=resource['id'], url=resource['url'] + '-updated')
-            print("Updated resource: %s" % resource)
+            print(f"Updated resource: {resource}")
             create_task.assert_called_with(pkg, 'priority')
 
     def test_upload_resource_unchanged(self):
         pkg = self._test_package(url_type="upload")
         resource = pkg['resources'][0]
-        print("Testing package with unchanged upload contents [%s]" % pkg)
+        print(f"Testing package with unchanged upload contents [{pkg}]")
 
         with mock.patch('ckanext.archiver.lib.create_archiver_package_task') as create_task:
             # add a placeholder modification so the activity stream gets updated

@@ -4,16 +4,16 @@ the Archival table.
 
 '''
 
-from optparse import OptionParser
-import logging
-import json
 import datetime
+import json
+import logging
+from optparse import OptionParser
 
 import common
-from running_stats import StatsList
 
 # pip install 'ProgressBar==2.3'
-from progressbar import ProgressBar, Percentage, Bar, ETA
+from progressbar import ETA, Bar, Percentage, ProgressBar
+from running_stats import StatsList
 
 START_OF_TIME = datetime.datetime(1980, 1, 1)
 END_OF_TIME = datetime.datetime(9999, 12, 31)
@@ -23,6 +23,7 @@ END_OF_TIME = datetime.datetime(9999, 12, 31)
 
 def migrate(options):
     from ckan import model
+
     from ckanext.archiver.model import Archival, Status
 
     resources = common.get_resources(state='active',
@@ -124,9 +125,9 @@ def add_stat(outcome, res, stats, extra_info=None):
     except AttributeError:
         # CKAN 2.3+ model
         package_name = res.package.name
-    res_id = '%s %s' % (package_name, res.id[:4])
+    res_id = f'{package_name} {res.id[:4]}'
     if extra_info:
-        res_id += ' %s' % extra_info
+        res_id = f'{res_id} {extra_info}'
     return '\n' + stats.add(outcome, res_id)
 
 
@@ -151,7 +152,7 @@ if __name__ == '__main__':
     parser.add_option('-r', '--resource', dest='resource')
     (options, args) = parser.parse_args()
     if len(args) != 1:
-        parser.error('Wrong number of arguments (%i)' % len(args))
+        parser.error(f'Wrong number of arguments ({len(args)})')
     config_ini = args[0]
     print('Loading CKAN config...')
     common.load_config(config_ini)

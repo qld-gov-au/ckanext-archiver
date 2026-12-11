@@ -1,10 +1,8 @@
-import pytest
 import tempfile
 
-from ckan import model
-from ckan import plugins
-from ckan.tests import factories
-import ckan.tests.helpers as helpers
+import pytest
+from ckan import model, plugins
+from ckan.tests import factories, helpers
 
 from ckanext.archiver import model as archiver_model
 from ckanext.archiver.tasks import update_package
@@ -13,7 +11,7 @@ from ckanext.archiver.tasks import update_package
 @pytest.mark.usefixtures('with_plugins')
 @pytest.mark.ckan_config("ckanext-archiver.cache_url_root", "http://localhost:50001/resources/")
 @pytest.mark.ckan_config("ckanext-archiver.max_content_length", 1000000)
-class TestApi(object):
+class TestApi:
 
     @pytest.fixture(autouse=True)
     def initial_data(cls):
@@ -43,4 +41,4 @@ class TestApi(object):
             id=pkg["id"]
         )
         print(result)
-        assert 'archiver' in result.keys()
+        assert 'archiver' in result

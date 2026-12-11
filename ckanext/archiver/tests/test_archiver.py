@@ -1,35 +1,29 @@
-# encoding: utf-8
 
-from hashlib import sha1
 import json
 import logging
 import os
 import shutil
 import tempfile
+from hashlib import sha1
 from urllib.parse import quote_plus
 
-from ckan.plugins.toolkit import config
 import pytest
-
-from ckan import model
-from ckan import plugins
+from ckan import model, plugins
+from ckan.plugins.toolkit import config
 from ckan.tests import factories as ckan_factories
 
 from ckanext.archiver import model as archiver_model
 from ckanext.archiver.model import Archival
-
-
 from ckanext.archiver.tasks import (
-    link_checker,
-    update_resource,
-    update_package,
-    download,
-    api_request,
     LinkCheckerError,
     LinkInvalidError,
+    api_request,
+    download,
+    link_checker,
     response_is_an_api_error,
+    update_package,
+    update_resource,
 )
-
 
 # enable job queue logging for when you run nosetests -s
 log = logging.getLogger('ckanext.archiver.tasks')
@@ -53,14 +47,14 @@ class TestLinkChecker:
         return {}
 
     def test_file_url(self):
-        url = u'file:///home/root/test.txt'  # schema not allowed
+        url = 'file:///home/root/test.txt'  # schema not allowed
         context = json.dumps({})
         data = json.dumps({'url': url})
         with pytest.raises(LinkInvalidError):
             link_checker(context, data)
 
     def test_bad_url(self):
-        url = u'http:www.buckshealthcare.nhs.uk/freedom-of-information.htm'
+        url = 'http:www.buckshealthcare.nhs.uk/freedom-of-information.htm'
         context = json.dumps({})
         data = json.dumps({'url': url})
         with pytest.raises(LinkInvalidError):
@@ -99,15 +93,15 @@ class TestLinkChecker:
             link_checker(context, data)
 
     def test_url_with_405(self, client):  # 405: method (HEAD) not allowed
-        url = client + '/?status=405'
+        url = f'{client}/?status=405'
         context = json.dumps({})
         data = json.dumps({'url': url})
         with pytest.raises(LinkCheckerError):
             link_checker(context, data)
 
     def test_url_with_30x_follows_redirect(self, client):
-        redirect_url = client + '/?status=200&content=test&content-type=text/csv'
-        url = client + '/?status=301&location=%s' % quote_plus(redirect_url)
+        redirect_url = f'{client}/?status=200&content=test&content-type=text/csv'
+        url = f'{client}/?status=301&location={quote_plus(redirect_url)}'
         context = json.dumps({})
         data = json.dumps({'url': url})
         result = json.loads(link_checker(context, data))
@@ -168,8 +162,8 @@ class TestArchiver:
     def assert_archival_error(self, error_message_fragment, resource_id):
         archival = Archival.get_for_resource(resource_id)
         if error_message_fragment not in archival.reason:
-            print('ERROR: %s (%s)' % (archival.reason, archival.status))
-            raise AssertionError("Expected error containing: {}, but was: {}".format(error_message_fragment, archival.reason))
+            print(f'ERROR: {archival.reason} ({archival.status})')
+            raise AssertionError(f"Expected error containing: {error_message_fragment}, but was: {archival.reason}")
 
     def test_file_url(self):
         res_id = self._test_resource('file:///home/root/test.txt')['id']  # scheme not allowed
@@ -188,7 +182,7 @@ class TestArchiver:
         res_id = self._test_resource(url)['id']
         result = self._get_update_resource_json(res_id)
         assert result['size'] == len('test')
-        assert result['hash'] == sha1('test'.encode('utf-8')).hexdigest(), result
+        assert result['hash'] == sha1(b'test').hexdigest(), result
         _remove_archived_file(result.get('cache_filepath'))
 
     def test_archived_file(self, client):
@@ -298,9 +292,9 @@ class TestArchiver:
         assert result, result
 
     def test_url_with_30x_follows_and_records_redirect(self, client):
-        url = client + '/'
-        redirect_url = url + u'?status=200&content=test&content-type=text/csv'
-        url += u'?status=301&location=%s' % quote_plus(redirect_url)
+        url = f'{client}/'
+        redirect_url = f'{url}?status=200&content=test&content-type=text/csv'
+        url = f'{url}?status=301&location={quote_plus(redirect_url)}'
         res_id = self._test_resource(url)['id']
         result = self._get_update_resource_json(res_id)
         assert result
@@ -348,11 +342,11 @@ class TestArchiver:
 
     def _get_update_resource_json(self, id):
         result = update_resource(resource_id=id)
-        assert result, "update_resource returned: {}".format(result)
+        assert result, f"update_resource returned: {result}"
         return json.loads(result)
 
 
-@pytest.mark.usefixtures(u"clean_index")
+@pytest.mark.usefixtures("clean_index")
 class TestDownload:
     '''Tests of the download method (and things it calls).
 
@@ -448,8 +442,7 @@ Unknown service requested.
 
 
 def _remove_archived_file(cache_filepath):
-    if cache_filepath:
-        if os.path.exists(cache_filepath):
-            resource_folder = os.path.split(cache_filepath)[0]
-            if 'fake_resource_id' in resource_folder:
-                shutil.rmtree(resource_folder)
+    if cache_filepath and os.path.exists(cache_filepath):
+        resource_folder = os.path.split(cache_filepath)[0]
+        if 'fake_resource_id' in resource_folder:
+            shutil.rmtree(resource_folder)

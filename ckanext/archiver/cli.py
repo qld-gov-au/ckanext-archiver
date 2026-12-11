@@ -1,10 +1,10 @@
-# encoding: utf-8
 
 import click
+
 from . import utils
 
-
 # Click commands for CKAN
+
 
 def get_commands():
     return [archiver]
@@ -14,7 +14,6 @@ def get_commands():
 def archiver():
     '''Archiver commands
     '''
-    pass
 
 
 @archiver.command()
@@ -72,7 +71,7 @@ def clean_cached_resources():
 
 
 @archiver.command()
-@click.argument(u'outputfile')
+@click.argument('outputfile')
 def report(outputfile):
     '''Generates a report on orphans, either resources where the path
     does not exist, or files on disk that don't have a corresponding
@@ -83,7 +82,7 @@ def report(outputfile):
 
 
 @archiver.command()
-@click.argument(u'outputfile')
+@click.argument('outputfile')
 def delete_orphans(outputfile):
     '''Deletes orphans that are files on disk with no corresponding
     resource. This uses the report command and will write out a

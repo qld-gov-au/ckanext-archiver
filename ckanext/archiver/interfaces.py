@@ -1,6 +1,6 @@
 import logging
 
-import ckan.plugins as plugins
+from ckan import plugins
 from ckan.plugins.interfaces import Interface
 
 log = logging.getLogger(__name__)
@@ -28,8 +28,8 @@ class IPipe(Interface):
         for observer in plugins.PluginImplementations(cls):
             try:
                 observer.receive_data(operation, queue, **params)
-            except Exception as ex:
-                log.exception(ex)
+            except Exception:
+                log.exception()
                 # We reraise all exceptions so they are obvious there
                 # is something wrong
                 raise

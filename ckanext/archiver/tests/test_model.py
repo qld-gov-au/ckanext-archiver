@@ -1,7 +1,5 @@
-# encoding: utf-8
 
 import pytest
-
 from ckan import model
 from ckan.tests import factories as ckan_factories
 
@@ -10,7 +8,7 @@ import ckanext.archiver.model as archiver_model
 Archival = archiver_model.Archival
 
 
-class TestArchival(object):
+class TestArchival:
 
     @pytest.fixture(autouse=True)
     def initial_data(self):
