@@ -18,7 +18,7 @@ class TestArchival(object):
 
     def test_create(self):
         dataset = ckan_factories.Dataset()
-        res = ckan_factories.Resource(package_id=dataset['id'])
-        archival = Archival.create(res['id'])
+        resource = ckan_factories.Resource(package_id=dataset['id'])
+        archival = Archival.create(resource['id'])
         assert isinstance(archival, Archival)
         assert archival.package_id == dataset['id']

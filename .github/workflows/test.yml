@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ckan/ckan-dev:${{ matrix.ckan-version }}
-      options: --user 0
+      options: --user root
     services:
       solr:
         image: ckan/ckan-solr:${{ matrix.ckan-version }}-solr9
@@ -49,7 +49,7 @@ jobs:
           POSTGRES_DB: postgres
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
       redis:
-        image: redis
+        image: redis:7
     env:
       CKAN_SQLALCHEMY_URL: postgresql://ckan_default:pass@postgres/ckan_test
       CKAN_DATASTORE_WRITE_URL: postgresql://datastore_write:pass@postgres/datastore_test
@@ -76,9 +76,8 @@ jobs:
       - name: Setup extension
         run: |
           export CKAN_INI=test.ini
-          chmod u+x bin/ckan_cli
-          bin/ckan_cli db init
-          PASTER_PLUGIN=ckanext-archiver bin/ckan_cli archiver init
+          ckan -c $CKAN_INI db init
+          ckan -c $CKAN_INI archiver init
         continue-on-error: ${{ matrix.experimental }}
 
       - name: Run tests

@@ -15,7 +15,7 @@ setup(
     # Versions should comply with PEP440.  For a discussion on single-sourcing
     # the version across setup.py and the project code, see
     # http://packaging.python.org/en/latest/tutorial.html#version
-    version='2.1.1+qgov.22',
+    version='2.1.1+qgov.23',
 
     description='''Archives resources in CKAN (CKAN Extension)''',
     long_description=long_description,
@@ -84,16 +84,9 @@ setup(
     # "scripts" keyword. Entry points provide cross-platform support and allow
     # pip to create the appropriate form of executable for the target platform.
     entry_points='''
-        [paste.paster_command]
-        archiver = ckanext.archiver.commands:Archiver
-        celeryd2 = ckanext.archiver.command_celery:CeleryCmd
-
         [ckan.plugins]
         archiver = ckanext.archiver.plugin:ArchiverPlugin
         testipipe = ckanext.archiver.plugin:TestIPipePlugin
-
-        [ckan.celery_task]
-        tasks = ckanext.archiver.celery_import:task_imports
 
         [babel.extractors]
         ckan = ckan.lib.extract:extract_ckan

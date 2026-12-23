@@ -37,7 +37,7 @@ When a resource is archived, the information about the archival - if it failed, 
 
 Other extensions can subscribe to the archiver's ``IPipe`` interface to hear about datasets being archived. e.g. ckanext-qa will detect its file type and give it an openness score, or ckanext-packagezip will create a zip of the files in a dataset.
 
-Archiver works on Celery queues, so when Archiver is notified of a dataset/resource being created or updated, it puts an 'update request' on a queue. Celery calls the Archiver 'update task' to do each archival. You can start Celery with multiple processes, to archive in parallel.
+Archiver works on job queues, so when Archiver is notified of a dataset/resource being created or updated, it puts an 'update request' on a queue. The queue consumer calls the Archiver 'update task' to do each archival. You can start multiple job workers, to archive in parallel.
 
 You can also trigger an archival using 'ckan' on the command-line.
 
@@ -137,7 +137,7 @@ Over time it is possible that the database structure will change.  In these case
 This is only necessary if you update ckanext-archiver and already have the database tables in place.
 
 
-Installing a Celery queue backend
+Installing a job queue backend
 ---------------------------------
 
 Archiver uses ckan jobs to manage its 'queues'. You need to install a queue back-end, such as Redis or RabbitMQ.
@@ -153,16 +153,9 @@ Install the python library into your python environment::
 
     /usr/lib/ckan/default/bin/activate/pip install redis==2.10.1
 
-It must then be configured in your CKAN config (e.g. production.ini) by inserting a new section, e.g. before `[app:main]`::
+It must then be configured in your CKAN config (e.g. production.ini)::
 
-    [app:celery]
-    BROKER_BACKEND = redis
-    BROKER_HOST = redis://localhost/1
-    CELERY_RESULT_BACKEND = redis
-    REDIS_HOST = 127.0.0.1
-    REDIS_PORT = 6379
-    REDIS_DB = 0
-    REDIS_CONNECT_RETRY = True
+    ckan.redis.url = redis://localhost:6379/1
 
 Number of items in the queue 'bulk'::
 
